@@ -1,0 +1,14 @@
+User-agent: *
+Allow: /
+Disallow: /rep
+Disallow: /vendor$
+Disallow: /vendor/
+Disallow: /ops
+Disallow: /sales
+Disallow: /identity
+Disallow: /architecture
+Disallow: /auth/
+Disallow: /recruit/
+Disallow: /api/
+
+Sitemap: https://kampusforce.newfire.app/sitemap.xml
