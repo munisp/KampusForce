@@ -17,7 +17,9 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx db/seed.ts",
     "db:backup": "tsx scripts/backup-postgres.ts",
-    "db:verify-restore": "tsx scripts/verify-postgres-restore.ts"
+    "db:verify-restore": "tsx scripts/verify-postgres-restore.ts",
+    "prebuild": "node scripts/public-pages/build.mjs",
+    "build:pages": "node scripts/public-pages/build.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "2.0.78",
