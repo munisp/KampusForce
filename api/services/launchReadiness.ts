@@ -189,6 +189,8 @@ export async function getLaunchReadiness() {
       allRequiredEvidenceApproved,
       canRequestExternalCutover: allRequiredEvidenceApproved,
       productionReady: false,
+      // The owner switched on live payouts before the checklist is finished.
+      advisory: launchGatesAdvisory(),
       boundary: "This page only records what's been checked. It doesn't switch on real money or prove legal or security compliance.",
     },
     gates,
@@ -197,9 +199,29 @@ export async function getLaunchReadiness() {
   };
 }
 
+/**
+ * The owner can choose to go live before the checklist is finished (KF_LAUNCH_GATES_ADVISORY=true). Live mode is
+ * still required; only the launch-gate check is skipped, and the Launch readiness page says so.
+ */
+export function launchGatesAdvisory(env: NodeJS.ProcessEnv = process.env) {
+  return env.KF_LAUNCH_GATES_ADVISORY === "true";
+}
+
+let advisoryRecorded = false;
+async function recordAdvisoryUse() {
+  if (advisoryRecorded) return;
+  advisoryRecorded = true;
+  await getDb().insert(auditLogs).values({ actorUserId: null, action: "launch_gates.advisory_live_execution", entityType: "launch_gate", entityId: "all",
+    metadataJson: { setting: "KF_LAUNCH_GATES_ADVISORY=true", note: "Live payouts allowed before every required launch gate is approved, by the owner's decision." } }).catch(() => { advisoryRecorded = false; });
+}
+
 /** Guard for every live provider execution path. It deliberately fails closed. */
 export async function assertLiveProviderExecutionAuthorized() {
   requireProviderModeLive();
+  if (launchGatesAdvisory()) {
+    await recordAdvisoryUse();
+    return true;
+  }
   await ensureLaunchGateCatalog();
   const required = await getDb().select({ state: launchGates.state }).from(launchGates).where(eq(launchGates.required, true));
   if (!required.length || required.some((gate) => gate.state !== "approved")) {
