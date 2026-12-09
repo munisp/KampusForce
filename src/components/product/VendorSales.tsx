@@ -4,6 +4,7 @@ import { EmptyState, Panel } from "./WorkspaceLayout";
 import { Loading, ErrorState } from "./Loading";
 import { money, shortDate, StateBadge } from "@/lib/format";
 import { productCategoryLabel } from "@contracts/productCategories";
+import { milestoneLabel } from "@contracts/milestones";
 import { CategoryPicker } from "./CategoryPicker";
 import { fileToBase64, shrinkPhoto } from "@/lib/files";
 import { trpc } from "@/providers/trpc";
@@ -58,9 +59,9 @@ export function VendorRecordedSales() {
     {notice && <p className="success-message" role="status"><CheckCircle2 size={16} />{notice}</p>}
     {dispute.error && <p className="form-error" role="alert">{dispute.error.message}</p>}
     {rows.length ? <div className="table-wrap"><table><thead><tr><th>Product</th><th>Status</th><th>Commission</th><th></th><th>Sale</th><th>Rep</th><th>Customer</th><th>Recorded</th></tr></thead><tbody>{rows.slice(0, showAll ? rows.length : PAGE).map((row) => {
-      const { sale, productName, repCode, dealState, split, refundUntil, canDispute } = row;
+      const { sale, productName, repCode, dealState, split, refundUntil, canDispute, milestoneStep, milestoneName, milestoneTotal } = row;
       return <tr key={sale.id}>
-        <td><strong>{productName}</strong></td>
+        <td><strong>{productName}</strong>{milestoneStep && <small className="table-sub">{milestoneLabel(milestoneStep, milestoneTotal || milestoneStep, milestoneName || "")}</small>}</td>
         <td><span className={`new-rep-badge ${SALE_STATE[sale.state]?.cls || "waiting"}`}>{SALE_STATE[sale.state]?.label || sale.state}</span>
           {sale.state === "verified" && <small className="table-sub">{sale.verifiedBy === "vendor" ? "You reported it" : "Approved by KampusForce"}{dealState && dealState !== "payable" ? ` · ${dealState === "disputed" ? "disputed" : dealState.replaceAll("_", " ")}` : ""}</small>}
           {sale.state === "rejected" && sale.reviewReason && <small className="table-sub">{sale.reviewReason}</small>}</td>
@@ -100,6 +101,7 @@ type CatalogRow = {
   product: { id: number; name: string; description: string; category: string; priceKobo: number; landingUrl: string; status: string; stockQuantity: number | null; vendorRef: string; heldReason: string | null };
   rule: { basis: "flat" | "pct"; pctBps: number | null; flatAmountKobo: number | null; triggerEvent: string; clawbackDays: number };
   images: string[];
+  milestones?: { step: number; name: string; proofHint: string | null; flatAmountKobo: number }[];
 };
 
 /** The vendor's products: photos, details, price, stock, and whether reps can sell it. */
@@ -112,7 +114,7 @@ export function VendorProducts({ catalog, onChanged }: { catalog: CatalogRow[]; 
 
 function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () => void }) {
   const { token } = useWorkspace();
-  const { product, rule, images } = row;
+  const { product, rule, images, milestones } = row;
   const isProductSale = rule.triggerEvent === "sale";
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: product.name, description: product.description, category: product.category, price: String(product.priceKobo / 100), stock: product.stockQuantity === null ? "" : String(product.stockQuantity), link: product.landingUrl });
@@ -127,7 +129,7 @@ function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () 
     const ready = await shrinkPhoto(file);
     addImage.mutate({ token, productId: product.id, contentBase64: await fileToBase64(ready) }, { onSettled: () => setUploading("") });
   };
-  const commission = rule.basis === "flat" ? `${money(rule.flatAmountKobo || 0)}${isProductSale ? " per unit" : ""}` : `${(rule.pctBps || 0) / 100}%${isProductSale ? " of the sale" : ""}`;
+  const commission = milestones?.length ? milestones.map((m) => `${m.name} ${money(m.flatAmountKobo)}`).join(", then ") : rule.basis === "flat" ? `${money(rule.flatAmountKobo || 0)}${isProductSale ? " per unit" : ""}` : `${(rule.pctBps || 0) / 100}%${isProductSale ? " of the sale" : ""}`;
   const error = update.error || status.error || addImage.error || removeImage.error;
   return <article className="vendor-product">
     <div className="product-photos">

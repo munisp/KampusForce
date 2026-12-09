@@ -26,6 +26,8 @@ import { getDb } from "./queries/connection";
 import { ingestWithDurableRetry } from "./services/ingestionRetries";
 import { activeWebhookCredential, rotateVendorWebhookCredential } from "./services/webhookCredentials";
 import { calculateRuleDryRun, publishRuleDraft } from "./services/rules";
+import { activeMilestones, milestonesFor, primaryRuleOnly } from "./services/milestones";
+import { MAX_MILESTONES, MILESTONE_TRIGGERS, milestoneProblems } from "../contracts/milestones";
 import { escalateSupportTicket, isSlaBreached, resolveSupportTicket, syncSlaBreaches, ticketEvents } from "./services/support";
 import { vendorOnboarding } from "./services/onboarding";
 import { vendorDisputeRecordedSale, vendorOpsVerifiedSales, vendorRecordedSales, vendorWalletHistory } from "./services/recordedSales";
@@ -114,9 +116,10 @@ export const vendorRouter = createRouter({
     const catalog = await getDb().select({ product: products, rule: commissionRules, vendorQualityScore: vendors.qualityScore }).from(products)
       .innerJoin(commissionRules, eq(commissionRules.productId, products.id))
       .innerJoin(vendors, eq(products.vendorId, vendors.id))
-      .where(and(eq(products.vendorId, vendor.id), isNull(commissionRules.supersededAt)))
+      .where(and(eq(products.vendorId, vendor.id), isNull(commissionRules.supersededAt), primaryRuleOnly))
       .orderBy(desc(products.id));
     const photos = await imagesForProducts(catalog.map((row) => row.product.id));
+    const steps = await activeMilestones(catalog.map((row) => row.product.id));
     const ruleHistory = await getDb().select({ rule: commissionRules, productName: products.name }).from(commissionRules)
       .innerJoin(products, eq(commissionRules.productId, products.id))
       .where(eq(products.vendorId, vendor.id)).orderBy(desc(commissionRules.publishedAt)).limit(30);
@@ -149,7 +152,7 @@ export const vendorRouter = createRouter({
         resolved: ingestionRetryRows.filter((retry) => retry.state === "resolved").length,
         payloadRetentionDays: 30,
       },
-      catalog: catalog.map((row) => ({ ...row, images: photos.get(row.product.id) || [] })),
+      catalog: catalog.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [] })),
       ruleHistory,
       drafts,
       wallet,
@@ -186,10 +189,24 @@ export const vendorRouter = createRouter({
     // Product sales: units in stock (leave out to not track stock) and how long the vendor has to dispute a sale.
     stockQuantity: z.number().int().min(0).max(1_000_000).optional(),
     refundDays: z.number().int().min(0).max(90).optional(),
+    // Pay in steps for the same customer (e.g. sign-up, then first orders). Replaces basis/amount/trigger above.
+    milestones: z.array(z.object({
+      name: z.string().trim().min(3).max(80),
+      triggerEvent: z.enum(MILESTONE_TRIGGERS),
+      flatAmountKobo: z.number().int().min(100).max(1000000000),
+      proofHint: z.string().trim().max(200).optional(),
+    })).max(MAX_MILESTONES).optional(),
   })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
     if (vendor.status !== "active") throw new TRPCError({ code: "FORBIDDEN", message: "Your business must be approved before you can list products." });
+    const steps = input.milestones?.length ? input.milestones : null;
+    if (steps) {
+      const problems = milestoneProblems(steps);
+      if (problems.length) throw new TRPCError({ code: "BAD_REQUEST", message: problems[0] });
+      // Step 1's terms stand for the product; every step is a flat amount per customer.
+      Object.assign(input, { basis: "flat", pctBps: undefined, flatAmountKobo: steps[0].flatAmountKobo, triggerEvent: steps[0].triggerEvent });
+    }
     const isProductSale = input.triggerEvent === "sale";
     if (isProductSale && input.priceKobo <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Set the price customers pay, so reps know what to charge and the commission can be worked out." });
     if (!isProductSale && !input.landingUrl) throw new TRPCError({ code: "BAD_REQUEST", message: "Add the link customers go to." });
@@ -211,11 +228,18 @@ export const vendorRouter = createRouter({
         priceKobo: input.priceKobo, landingUrl: input.landingUrl || "", pitchScript: input.description, status: "active",
         stockQuantity: isProductSale ? input.stockQuantity ?? null : null,
       }).returning();
-      await tx.insert(commissionRules).values({
-        productId: product.id, version: 1, basis: economics.basis, pctBps: economics.pctBps, flatAmountKobo: economics.flatAmountKobo, triggerEvent: economics.triggerEvent,
-        recurrenceMonths: economics.recurrenceMonths, recurrenceIntervalMonths: economics.recurrenceIntervalMonths, confirmDays: economics.confirmDays, clawbackDays: economics.clawbackDays,
-        activationCapPerRepDay: economics.activationCapPerRepDay, publishedAt: new Date(),
-      });
+      const shared = {
+        productId: product.id, version: 1, recurrenceMonths: economics.recurrenceMonths, recurrenceIntervalMonths: economics.recurrenceIntervalMonths,
+        confirmDays: economics.confirmDays, clawbackDays: economics.clawbackDays, activationCapPerRepDay: economics.activationCapPerRepDay, publishedAt: new Date(),
+      };
+      if (steps) {
+        await tx.insert(commissionRules).values(steps.map((step, index) => ({
+          ...shared, basis: "flat" as const, pctBps: null, flatAmountKobo: step.flatAmountKobo, triggerEvent: step.triggerEvent,
+          milestoneStep: index + 1, milestoneName: step.name, milestoneProofHint: step.proofHint || null,
+        })));
+      } else {
+        await tx.insert(commissionRules).values({ ...shared, basis: economics.basis, pctBps: economics.pctBps, flatAmountKobo: economics.flatAmountKobo, triggerEvent: economics.triggerEvent });
+      }
       await tx.insert(auditLogs).values({ actorUserId: ctx.user.id, action: "vendor.product_added", entityType: "product", entityId: String(product.id), metadataJson: { vendorRef: product.vendorRef } });
       return { productId: product.id, vendorRef: product.vendorRef, repCommissionKobo: economics.repCommissionKobo, platformFeeKobo: economics.platformFeeKobo };
     });
@@ -252,6 +276,7 @@ export const vendorRouter = createRouter({
     const sampleAmountKobo = input.basis === "pct" ? input.sampleAmountKobo || product.priceKobo : null;
     let economics: ReturnType<typeof calculateRuleDryRun>;
     try {
+      if ((await milestonesFor(product.id)).length) throw new Error("This product pays in steps. Its steps can't be changed here yet: pause it and list a new product with the new steps.");
       economics = calculateRuleDryRun(input, sampleAmountKobo);
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Invalid commission rule" });

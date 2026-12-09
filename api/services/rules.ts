@@ -16,6 +16,7 @@ export async function publishRuleDraft(actorUserId: number, vendorId: number, dr
       throw new TRPCError({ code: "BAD_REQUEST", message: "This dry run is no longer publishable. Run it again." });
     }
     const existing = await tx.select().from(commissionRules).where(eq(commissionRules.productId, draft.productId)).orderBy(desc(commissionRules.version)).for("update");
+    if (existing.some((rule) => !rule.supersededAt && rule.milestoneStep)) throw new TRPCError({ code: "BAD_REQUEST", message: "This product pays in steps. Its steps can't be changed here yet: pause it and list a new product with the new steps." });
     const nextVersion = (existing[0]?.version || 0) + 1;
     const now = new Date();
     await tx.update(commissionRules).set({ supersededAt: now }).where(and(eq(commissionRules.productId, draft.productId), isNull(commissionRules.supersededAt)));

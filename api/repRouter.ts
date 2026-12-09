@@ -34,6 +34,7 @@ import { listBanks } from "./services/bankAccounts";
 import { repOnboarding } from "./services/onboarding";
 import { pickUpHeldSales } from "./services/events";
 import { recordSale, repRecordedSales } from "./services/recordedSales";
+import { activeMilestones, primaryRuleOnly } from "./services/milestones";
 
 async function currentRep(userId: number) {
   const [rep] = await getDb().select().from(reps).where(eq(reps.userId, userId)).limit(1);
@@ -71,11 +72,12 @@ export const repRouter = createRouter({
     requireRole(ctx.user, ["rep", "vendor", "ops"]);
     const rows = await getDb().select({ product: products, rule: commissionRules, vendorName: vendors.companyName, vendorQualityScore: vendors.qualityScore }).from(products)
       .innerJoin(vendors, eq(products.vendorId, vendors.id)).innerJoin(commissionRules, eq(commissionRules.productId, products.id))
-      .where(and(eq(products.status, "active"), eq(vendors.status, "active"), isNull(commissionRules.supersededAt))).orderBy(desc(products.id));
+      .where(and(eq(products.status, "active"), eq(vendors.status, "active"), isNull(commissionRules.supersededAt), primaryRuleOnly)).orderBy(desc(products.id));
     const photos = await imagesForProducts(rows.map((row) => row.product.id));
+    const steps = await activeMilestones(rows.map((row) => row.product.id));
     const rep = ctx.user.role === "rep" ? await getDb().select({ id: reps.id }).from(reps).where(eq(reps.userId, ctx.user.id)).limit(1) : [];
     const picked = rep[0] ? await pickedProductIds(rep[0].id) : new Set<number>();
-    return rows.map((row) => ({ ...row, images: photos.get(row.product.id) || [], picked: picked.has(row.product.id), soldOut: row.rule.triggerEvent === "sale" && row.product.stockQuantity === 0 }));
+    return rows.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [], picked: picked.has(row.product.id), soldOut: row.rule.triggerEvent === "sale" && row.product.stockQuantity === 0 }));
   }),
   // "My products": a rep picks the products they want to sell, so their list stays short.
   pickProduct: authedQuery.input(z.object({ productId: z.number().int().positive(), picked: z.boolean() })).mutation(async ({ ctx, input }) => {
@@ -187,6 +189,8 @@ export const repRouter = createRouter({
     proofBase64: z.string().min(4).max(14 * 1024 * 1024),
     note: z.string().trim().max(500).optional(),
     quantity: z.number().int().min(1).max(100).optional(),
+    // Which step, on a product that pays in steps.
+    milestoneStep: z.number().int().min(1).max(4).optional(),
   })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["rep"]);
     return recordSale({ userId: ctx.user.id, ...input });

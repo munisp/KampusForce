@@ -215,6 +215,11 @@ export const commissionRules = pgTable("commission_rules", {
   activationCapPerRepDay: integer("activation_cap_per_rep_day").notNull().default(10),
   publishedAt: timestamp("published_at", { withTimezone: true }).notNull().defaultNow(),
   supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  // Milestone products pay in steps (e.g. 1 "Shop signs up", 2 "Shop's first 2 orders"): one active rule per step, each
+  // with its own trigger. Null on ordinary products, which have a single active rule.
+  milestoneStep: integer("milestone_step"),
+  milestoneName: varchar("milestone_name", { length: 80 }),
+  milestoneProofHint: varchar("milestone_proof_hint", { length: 200 }),
 });
 
 export const commissionRuleDrafts = pgTable("commission_rule_drafts", {
@@ -308,6 +313,8 @@ export const recordedSales = pgTable("recorded_sales", {
   reviewerUserId: integer("reviewer_user_id"),
   reviewReason: varchar("review_reason", { length: 500 }),
   dealId: integer("deal_id").references(() => deals.id),
+  // The milestone (commission rule) this record claims, on milestone products only.
+  commissionRuleId: integer("commission_rule_id").references(() => commissionRules.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
 }, (t) => [index("recorded_sale_rep_idx").on(t.repId, t.createdAt), index("recorded_sale_customer_idx").on(t.vendorId, t.customerPhoneHash, t.state)]);

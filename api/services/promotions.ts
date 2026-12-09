@@ -1,3 +1,4 @@
+import { primaryRuleOnly } from "./milestones";
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import QRCode from "qrcode";
 import { and, desc, eq, inArray, isNull, lte } from "drizzle-orm";
@@ -210,7 +211,7 @@ export async function createPromotion(input: {
     if (!campus) throw new TRPCError({ code: "NOT_FOUND", message: "Promotion campus not found" });
   }
   const [rule] = await db.select({ id: commissionRules.id }).from(commissionRules)
-    .where(and(eq(commissionRules.productId, product.product.id), isNull(commissionRules.supersededAt))).limit(1);
+    .where(and(eq(commissionRules.productId, product.product.id), isNull(commissionRules.supersededAt), primaryRuleOnly)).limit(1);
   if (!rule) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Publish commercial terms before drafting a promotion" });
   const promotionKey = randomReference("KF-P").toUpperCase();
   return db.transaction(async (tx) => {
