@@ -306,7 +306,7 @@ export async function vendorWalletHistory(vendorId: number) {
     .innerJoin(deals, eq(deals.id, ledgerEntries.dealId)).innerJoin(products, eq(products.id, deals.productId)).innerJoin(reps, eq(reps.id, deals.repId))
     .where(and(eq(ledgerEntries.account, "vendor_escrow"), eq(deals.vendorId, vendorId))).orderBy(desc(ledgerEntries.createdAt)).limit(200);
   const lines = [
-    ...topups.map((topup) => ({ at: topup.paidAt || topup.createdAt, kind: "funds_added" as const, amountKobo: topup.amountKobo, detail: `Added through Paystack (${topup.reference})`, dealId: null as number | null })),
+    ...topups.map((topup) => ({ at: topup.paidAt || topup.createdAt, kind: "funds_added" as const, amountKobo: topup.amountKobo, detail: `Added through Flutterwave (${topup.reference})`, dealId: null as number | null })),
     ...entries.map(({ entry, productName, repCode }) => ({
       at: entry.createdAt,
       kind: entry.direction === "debit" ? "commission_paid" as const : "commission_returned" as const,

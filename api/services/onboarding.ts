@@ -49,7 +49,7 @@ export async function vendorOnboarding(userId: number): Promise<Onboarding> {
       : { key: "product", title: "List your first product", detail: approved ? "Say what it is, how much commission a rep earns, and when you pay it." : "You can list products once your business is approved.", state: approved ? "current" : "todo", href: "/vendor#product-name", action: "Add a product" },
     (wallet?.balance || 0) > 0
       ? { key: "wallet", title: "Add money to your commission wallet", detail: "Funded. Reps' commission is paid from it.", state: "done" }
-      : { key: "wallet", title: "Add money to your commission wallet", detail: approved ? "Reps' commission is paid from this wallet, so a sale can only be confirmed when there's money in it. Pay with Paystack." : "You can add funds once your business is approved.", state: approved ? "current" : "todo", href: "/vendor#fund-amount", action: "Add funds" },
+      : { key: "wallet", title: "Add money to your commission wallet", detail: approved ? "Reps' commission is paid from this wallet, so a sale can only be confirmed when there's money in it. Pay with Flutterwave." : "You can add funds once your business is approved.", state: approved ? "current" : "todo", href: "/vendor#fund-amount", action: "Add funds" },
   ];
   return finish(steps);
 }

@@ -245,7 +245,7 @@ export function RepEarnings() {
 }
 
 // Shown first in the bank list: the banks and wallets most campus reps use.
-const COMMON_BANKS = ["044", "058", "011", "033", "057", "035", "232", "999992", "999991", "50515", "50211", "214"];
+const COMMON_BANKS = ["044", "058", "011", "033", "057", "035", "232", "100004", "100033", "090405", "090267", "214"];
 
 function BankAccountStatus({ destination }: { destination: { bankName?: string | null; bankCode: string; accountName: string; accountLast4: string; nameCheck: string; reviewNote?: string | null } }) {
   const where = `${destination.accountName} · ${destination.bankName || destination.bankCode} · ending ${destination.accountLast4}`;
@@ -255,8 +255,8 @@ function BankAccountStatus({ destination }: { destination: { bankName?: string |
   return <p className="form-error">Your saved account ({where}) was added before we checked accounts with the bank. Add it again below so the bank can confirm it.</p>;
 }
 
-// Short names people actually type, mapped to Paystack's bank names.
-const BANK_ALIASES: Record<string, string> = { "058": "gtb gtbank gtco", "033": "uba", "011": "firstbank first bank fbn", "214": "fcmb", "057": "zenith", "035": "wema alat", "232": "sterling", "070": "fidelity", "999992": "opay", "999991": "palmpay", "50515": "moniepoint", "50211": "kuda", "044": "access" };
+// Short names people actually type, mapped to Flutterwave's bank codes (fintech codes differ between providers: OPay is 100004 here, not 999992).
+const BANK_ALIASES: Record<string, string> = { "058": "gtb gtbank gtco", "033": "uba", "011": "firstbank first bank fbn", "214": "fcmb", "057": "zenith", "035": "wema alat", "232": "sterling", "070": "fidelity", "100004": "opay", "100033": "palmpay", "090405": "moniepoint", "090267": "kuda", "044": "access" };
 
 function BankPicker({ banks, loading, value, onChange }: { banks?: { name: string; code: string }[]; loading: boolean; value: string; onChange: (code: string) => void }) {
   const selected = banks?.find((b) => b.code === value);

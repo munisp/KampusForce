@@ -1,4 +1,4 @@
-import { confirmEscrowFunding, paystackFundingConfigured, startEscrowFunding, vendorFundingEmail } from "./services/escrowFunding";
+import { confirmEscrowFunding, fundingConfigured, startEscrowFunding, vendorFundingEmail } from "./services/escrowFunding";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
@@ -156,7 +156,7 @@ export const vendorRouter = createRouter({
       macros,
     };
   }),
-  // Paystack checkout, once a vendor is approved. The escrow is credited when Paystack confirms the payment.
+  // Flutterwave checkout, once a vendor is approved. The escrow is credited when Flutterwave confirms the payment.
   startEscrowFunding: authedQuery.input(z.object({ amountKobo: z.number().int().min(10000).max(1000000000) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
@@ -219,10 +219,10 @@ export const vendorRouter = createRouter({
   }),
   topupEscrow: authedQuery.input(z.object({ amountKobo: z.number().int().min(10000).max(1000000000) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
-    if (paystackFundingConfigured()) throw new TRPCError({ code: "FORBIDDEN", message: "Escrow is funded through Paystack checkout." });
+    if (fundingConfigured()) throw new TRPCError({ code: "FORBIDDEN", message: "Escrow is funded through online checkout." });
     // Adding money without paying is only for a test setup with no payment provider, never on a live platform.
     if (integrationConfiguration().requestedMode === "live" || process.env.NODE_ENV === "production" && process.env.KF_ALLOW_SANDBOX_TOPUP !== "true") {
-      throw new TRPCError({ code: "FORBIDDEN", message: "Add funds through Paystack checkout." });
+      throw new TRPCError({ code: "FORBIDDEN", message: "Add funds through the online checkout." });
     }
     const vendor = await currentVendor(ctx.user.id);
     return getDb().transaction(async (tx) => {
@@ -236,9 +236,9 @@ export const vendorRouter = createRouter({
         action: "sandbox.escrow_topup",
         entityType: "escrow_wallet",
         entityId: String(vendor.id),
-        metadataJson: { amountKobo: input.amountKobo, balanceKobo: wallet.balanceKobo, provider: "paystack_sandbox" },
+        metadataJson: { amountKobo: input.amountKobo, balanceKobo: wallet.balanceKobo, provider: "sandbox" },
       });
-      return { balanceKobo: wallet.balanceKobo, provider: "paystack_sandbox", status: "funded" };
+      return { balanceKobo: wallet.balanceKobo, provider: "sandbox", status: "funded" };
     });
   }),
   ruleDryRun: authedQuery.input(ruleInput).mutation(async ({ ctx, input }) => {

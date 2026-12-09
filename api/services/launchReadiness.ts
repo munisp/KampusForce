@@ -11,7 +11,7 @@ const catalog = [
   ["legal.processor_dpas", "legal", "Supplier data agreements signed", "Data processing agreements are signed with our payment, cloud and messaging suppliers.", "A reference for each signed agreement."],
   ["finance.escrow_accounts_live", "finance", "Vendor wallets funded with real money", "Vendor wallets hold real money, and KampusForce doesn't cover for any vendor.", "Provider/account evidence reviewed by Finance."],
   ["finance.payout_runbook", "finance", "Payout runbook approved", "Someone is assigned to run daily payouts, holds, retries and recovery.", "Approved runbook and on-call ownership reference."],
-  ["finance.reconciliation_evidence", "finance", "Bank checks working", "Our records, Paystack and bank statements are being compared using real data.", "A real bank-check report, not test figures."],
+  ["finance.reconciliation_evidence", "finance", "Bank checks working", "Our records, Flutterwave and bank statements are being compared using real data.", "A real bank-check report, not test figures."],
   ["finance.clawback_reserve", "finance", "Refund reserve funded", "Four weeks of expected refunds are set aside from KampusForce's own money.", "Finance reserve calculation and funding evidence."],
   ["finance.withholding_process", "finance", "Tax process approved", "A tax professional owns withholding and reporting.", "Tax adviser-approved process and reporting calendar."],
   ["ops.campus_leads_five", "ops", "Five Campus Leads contracted", "Five launch campuses have contracted Campus Leads and assigned teams.", "Five contractor and assignment references."],

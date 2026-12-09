@@ -379,7 +379,7 @@ async function queueRepPayout(repId: number, options: { batchId: string; actorUs
         amountGrossKobo: adjustedGross,
         amountNetKobo: net,
         withholdingKobo: tax,
-        provider: payoutExecutionMode() === "live" ? "paystack" : "paystack_sandbox",
+        provider: payoutExecutionMode() === "live" ? "flutterwave" : "paystack_sandbox",
         providerRef: randomReference("payout_batch"),
         executionMode: payoutExecutionMode(),
         state: "queued",
@@ -504,9 +504,8 @@ export async function dispatchDuePayouts(
         await tx.update(payouts).set({ state: "failed", updatedAt: new Date() }).where(eq(payouts.id, current.id));
         return { payoutId: payout.id, status: "failed" as const, reason: "Retry limit exhausted" };
       }
-      const provider = mode === "live"
-        ? (attemptNo === MAX_PAYOUT_ATTEMPTS ? "flutterwave" as const : "paystack" as const)
-        : payoutProviderForAttempt(attemptNo);
+      // Live payouts go through Flutterwave (the only live provider since 2026-11-19).
+      const provider = mode === "live" ? "flutterwave" as const : payoutProviderForAttempt(attemptNo);
       const providerRef = randomReference(mode === "live" ? "live_transfer" : "sandbox_transfer");
       const [attempt] = await tx.insert(payoutAttempts).values({
         payoutId: current.id,
@@ -524,7 +523,7 @@ export async function dispatchDuePayouts(
         entityId: String(current.id),
         metadataJson: { attemptId: attempt.id, attemptNo, provider, providerRef, mode, liveTransferInitiated: false },
       });
-      if (destination && (provider === "paystack" || provider === "flutterwave")) {
+      if (destination && provider === "flutterwave") {
         destination.reference = providerRef;
         liveRequests.push({ payoutId: current.id, attemptId: attempt.id, provider, providerRef, input: destination });
       }
@@ -780,7 +779,7 @@ export async function recoverFailedPayout(payoutId: number, actorUserId: number)
       amountGrossKobo: failed.amountGrossKobo,
       amountNetKobo: failed.amountNetKobo,
       withholdingKobo: failed.withholdingKobo,
-      provider: failed.executionMode === "live" ? "paystack" : "paystack_sandbox",
+      provider: failed.executionMode === "live" ? "flutterwave" : "paystack_sandbox",
       providerRef: randomReference("payout_recovery"),
       executionMode: failed.executionMode,
       state: "queued",
