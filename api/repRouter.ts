@@ -35,6 +35,7 @@ import { repOnboarding } from "./services/onboarding";
 import { pickUpHeldSales } from "./services/events";
 import { recordSale, repRecordedSales } from "./services/recordedSales";
 import { activeMilestones, primaryRuleOnly } from "./services/milestones";
+import { customersStarted } from "./services/productTargets";
 
 async function currentRep(userId: number) {
   const [rep] = await getDb().select().from(reps).where(eq(reps.userId, userId)).limit(1);
@@ -77,7 +78,12 @@ export const repRouter = createRouter({
     const steps = await activeMilestones(rows.map((row) => row.product.id));
     const rep = ctx.user.role === "rep" ? await getDb().select({ id: reps.id }).from(reps).where(eq(reps.userId, ctx.user.id)).limit(1) : [];
     const picked = rep[0] ? await pickedProductIds(rep[0].id) : new Set<number>();
-    return rows.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [], picked: picked.has(row.product.id), soldOut: row.rule.triggerEvent === "sale" && row.product.stockQuantity === 0 }));
+    const started = await customersStarted(rows.map((row) => row.product.id));
+    return rows.map((row) => {
+      const count = started.get(row.product.id) || 0;
+      const targetReached = row.rule.triggerEvent !== "sale" && row.product.targetCustomers !== null && count >= row.product.targetCustomers;
+      return { ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [], picked: picked.has(row.product.id), soldOut: row.rule.triggerEvent === "sale" && row.product.stockQuantity === 0, started: count, targetReached };
+    });
   }),
   // "My products": a rep picks the products they want to sell, so their list stays short.
   pickProduct: authedQuery.input(z.object({ productId: z.number().int().positive(), picked: z.boolean() })).mutation(async ({ ctx, input }) => {

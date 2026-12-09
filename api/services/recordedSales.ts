@@ -3,6 +3,7 @@ import { and, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { auditLogs, commissionRules, deals, escrowTopups, escrowWallets, identityDocuments, ledgerEntries, products, recordedSales, reps, users, vendorEvents, vendors } from "@db/schema";
 import { getDb } from "../queries/connection";
+import { customersStarted, targetProblem } from "./productTargets";
 import { ensureAttribution } from "./attribution";
 import { ingestVendorEvent, pickUpHeldSales, type VendorEventInput } from "./events";
 import { storeSaleProof } from "./identityDocuments";
@@ -115,6 +116,12 @@ export async function recordSale(input: { userId: number; productId: number; cus
   const sale = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`recorded-sale:${rep.id}:${link.phoneHash}`}))`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sale-proof:${proofHash}`}))`);
+    // A product with a target stops taking new customers once it's reached. Only a first step adds a customer.
+    if (product.targetCustomers !== null && !isProductSale && (!milestone || milestone.step === 1)) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`product-target:${product.id}`}))`);
+      const problem = targetProblem(product.name, product.targetCustomers, (await customersStarted([product.id], tx)).get(product.id) || 0);
+      if (problem) throw new TRPCError({ code: "CONFLICT", message: problem });
+    }
     if (milestone) {
       // Steps go in order and each is claimed once per customer (by whichever rep the customer belongs to).
       const problem = milestoneRecordProblem(milestone.step, steps.length, await milestoneHistory(tx, product.id, link.phoneHash, steps));

@@ -173,6 +173,8 @@ export const products = pgTable("products", {
   status: productStatusEnum("status").notNull().default("draft"),
   // Units the vendor has to sell; null when the vendor doesn't track stock. Goes down when a sale is approved.
   stockQuantity: integer("stock_quantity"),
+  // How many customers the vendor wants (e.g. 200 shops). New first steps stop once it's reached. Null: no target.
+  targetCustomers: integer("target_customers"),
   // Set when Operations takes a product down (for example a misleading or banned listing). The vendor can't put it
   // back on sale until Operations lifts the hold.
   heldReason: varchar("held_reason", { length: 300 }),

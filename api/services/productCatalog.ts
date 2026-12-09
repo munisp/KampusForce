@@ -31,6 +31,8 @@ export async function ownedProduct(vendorId: number, productId: number) {
 export async function updateProduct(input: {
   vendorId: number; actorUserId: number; productId: number;
   name: string; description: string; category: typeof products.$inferInsert.category; priceKobo: number; landingUrl: string | null; stockQuantity: number | null;
+  /** Leave out to keep the current target; null removes it. */
+  targetCustomers?: number | null;
 }) {
   const product = await ownedProduct(input.vendorId, input.productId);
   const [sameName] = await getDb().select({ id: products.id }).from(products)
@@ -39,10 +41,11 @@ export async function updateProduct(input: {
   const [updated] = await getDb().update(products).set({
     name: input.name, description: input.description, pitchScript: input.description, category: input.category, priceKobo: input.priceKobo,
     landingUrl: input.landingUrl ?? "", stockQuantity: input.stockQuantity, updatedAt: new Date(),
+    ...(input.targetCustomers !== undefined ? { targetCustomers: input.targetCustomers } : {}),
   }).where(eq(products.id, product.id)).returning();
   await getDb().insert(auditLogs).values({ actorUserId: input.actorUserId, action: "vendor.product_updated", entityType: "product", entityId: String(product.id), metadataJson: {
-    before: { name: product.name, priceKobo: product.priceKobo, stockQuantity: product.stockQuantity, category: product.category },
-    after: { name: updated.name, priceKobo: updated.priceKobo, stockQuantity: updated.stockQuantity, category: updated.category },
+    before: { name: product.name, priceKobo: product.priceKobo, stockQuantity: product.stockQuantity, category: product.category, targetCustomers: product.targetCustomers },
+    after: { name: updated.name, priceKobo: updated.priceKobo, stockQuantity: updated.stockQuantity, category: updated.category, targetCustomers: updated.targetCustomers },
   } });
   return updated;
 }

@@ -33,6 +33,7 @@ import { vendorOnboarding } from "./services/onboarding";
 import { vendorDisputeRecordedSale, vendorOpsVerifiedSales, vendorRecordedSales, vendorWalletHistory } from "./services/recordedSales";
 import { addProductImage, imagesForProducts, removeProductImage, setProductStatus, updateProduct } from "./services/productCatalog";
 import { integrationConfiguration } from "./services/integrationConfig";
+import { customersStarted, productProgress } from "./services/productTargets";
 
 async function currentVendor(userId: number) {
   const [vendor] = await getDb().select().from(vendors).where(eq(vendors.userId, userId)).limit(1);
@@ -74,10 +75,19 @@ export const vendorRouter = createRouter({
     priceKobo: z.number().int().min(0).max(100000000000),
     landingUrl: z.string().trim().max(500).refine((u) => !u || u.startsWith("https://"), "The product link must start with https://").optional(),
     stockQuantity: z.number().int().min(0).max(1_000_000).nullable(),
+    targetCustomers: z.number().int().min(1).max(1_000_000).nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
     return updateProduct({ vendorId: vendor.id, actorUserId: ctx.user.id, ...input, landingUrl: input.landingUrl || null });
+  }),
+  // The vendor's product page: how many customers are at each step, and what the product has cost so far.
+  productProgress: authedQuery.input(z.object({ productId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    requireRole(ctx.user, ["vendor"]);
+    const vendor = await currentVendor(ctx.user.id);
+    const [owned] = await getDb().select({ id: products.id }).from(products).where(and(eq(products.id, input.productId), eq(products.vendorId, vendor.id))).limit(1);
+    if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Product not found." });
+    return productProgress(owned.id);
   }),
   setProductStatus: authedQuery.input(z.object({ productId: z.number().int().positive(), status: z.enum(["active", "paused"]) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
@@ -120,6 +130,7 @@ export const vendorRouter = createRouter({
       .orderBy(desc(products.id));
     const photos = await imagesForProducts(catalog.map((row) => row.product.id));
     const steps = await activeMilestones(catalog.map((row) => row.product.id));
+    const started = await customersStarted(catalog.map((row) => row.product.id));
     const ruleHistory = await getDb().select({ rule: commissionRules, productName: products.name }).from(commissionRules)
       .innerJoin(products, eq(commissionRules.productId, products.id))
       .where(eq(products.vendorId, vendor.id)).orderBy(desc(commissionRules.publishedAt)).limit(30);
@@ -152,7 +163,7 @@ export const vendorRouter = createRouter({
         resolved: ingestionRetryRows.filter((retry) => retry.state === "resolved").length,
         payloadRetentionDays: 30,
       },
-      catalog: catalog.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [] })),
+      catalog: catalog.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [], started: started.get(row.product.id) || 0 })),
       ruleHistory,
       drafts,
       wallet,
@@ -189,6 +200,8 @@ export const vendorRouter = createRouter({
     // Product sales: units in stock (leave out to not track stock) and how long the vendor has to dispute a sale.
     stockQuantity: z.number().int().min(0).max(1_000_000).optional(),
     refundDays: z.number().int().min(0).max(90).optional(),
+    // How many customers the vendor wants (e.g. 200 shops); new first steps stop once it's reached. Not for product sales.
+    targetCustomers: z.number().int().min(1).max(1_000_000).optional(),
     // Pay in steps for the same customer (e.g. sign-up, then first orders). Replaces basis/amount/trigger above.
     milestones: z.array(z.object({
       name: z.string().trim().min(3).max(80),
@@ -227,6 +240,7 @@ export const vendorRouter = createRouter({
         vendorId: vendor.id, vendorRef: `v${vendor.id}-${crypto.randomUUID().slice(0, 8)}`, name: input.name, category: input.category, description: input.description,
         priceKobo: input.priceKobo, landingUrl: input.landingUrl || "", pitchScript: input.description, status: "active",
         stockQuantity: isProductSale ? input.stockQuantity ?? null : null,
+        targetCustomers: isProductSale ? null : input.targetCustomers ?? null,
       }).returning();
       const shared = {
         productId: product.id, version: 1, recurrenceMonths: economics.recurrenceMonths, recurrenceIntervalMonths: economics.recurrenceIntervalMonths,

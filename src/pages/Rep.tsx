@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Check, CheckCircle2, Clock3, Clipboard, Copy, ExternalLink, FileQuestion, Filter, Link2, Lock, Plus, QrCode, Search, Send, ShieldCheck, Star, WalletCards } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 import { EmptyState, Metric, Panel, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
 import { ErrorState, Loading } from "@/components/product/Loading";
 import { GettingStarted } from "@/components/product/GettingStarted";
@@ -94,7 +94,7 @@ export function RepCatalog() {
     {offline && <div className="sandbox-banner"><ShieldCheck size={17} /><p><strong>You're offline.</strong> Showing the last products saved on this device. Connect to the internet to share them.</p></div>}
     <div className="catalog-tools"><label className="search-field"><Search size={18} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products" /></label><label className="select-field"><Filter size={16} /><select value={category} onChange={(e) => setCategory(e.target.value)}><option value="all">All categories</option>{categoryOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><div className="segmented"><button type="button" className={!mine ? "active" : ""} onClick={() => setMine(false)}>All products</button><button type="button" className={mine ? "active" : ""} onClick={() => setMine(true)}><Star size={14} />My products</button></div><span className="result-count">{products.length} offers</span></div>
     {pick.error && <p className="form-error" role="alert">{pick.error.message}</p>}
-    {query.isLoading ? <Loading label="Loading products…" /> : query.error && !cached.length ? <ErrorState message={query.error.message} retry={query.refetch} /> : products.length ? <div className="product-grid">{products.map(({ product, rule, milestones, vendorName, vendorQualityScore, images, picked, soldOut }) => {
+    {query.isLoading ? <Loading label="Loading products…" /> : query.error && !cached.length ? <ErrorState message={query.error.message} retry={query.refetch} /> : products.length ? <div className="product-grid">{products.map(({ product, rule, milestones, vendorName, vendorQualityScore, images, picked, soldOut, started, targetReached }) => {
       const isProductSale = rule.triggerEvent === "sale";
       // The rep's share after KampusForce's 20%: per unit for a flat commission, a share of the sale for a percentage.
       const share = rule.basis === "flat" ? money((rule.flatAmountKobo || 0) - Math.round((rule.flatAmountKobo || 0) * 0.2)) : `${((rule.pctBps || 0) / 100 * 0.8).toFixed(1)}%`;
@@ -102,7 +102,7 @@ export function RepCatalog() {
       return <article className="product-card" key={product.id}>
       {images?.[0] && <img className="product-card-photo" src={images[0]} alt={product.name} loading="lazy" />}
       <div className="product-card-top"><span className="category-tag">{productCategoryLabel(product.category)}</span>{!offline && <button type="button" className={`pick-toggle ${picked ? "picked" : ""}`} aria-pressed={picked} disabled={pick.isPending} onClick={() => pick.mutate({ token, productId: product.id, picked: !picked })}>{picked ? <><Check size={13} />In my products</> : <><Plus size={13} />Add to my products</>}</button>}</div>
-      <p className="vendor-name">{vendorName} · Quality {vendorQualityScore}/100</p><h2>{product.name}</h2><p>{product.description}</p>
+      <p className="vendor-name">{vendorName} · Quality {vendorQualityScore}/100</p><h2><Link to={`/rep/product/${product.id}`}>{product.name}</Link></h2><p>{product.description}</p>
       {milestones?.length ? <div className="commission-display"><small>You earn per customer</small><strong>{money(milestones.reduce((sum, m) => sum + m.flatAmountKobo - Math.round(m.flatAmountKobo * 0.2), 0))}</strong><span>in {milestones.length} steps</span></div> : <div className="commission-display"><small>You earn</small><strong>{share}</strong><span>{isProductSale ? (rule.basis === "flat" ? "per unit sold" : `of each sale${shareOnPrice ? ` (${money(shareOnPrice - Math.round(shareOnPrice * 0.2))} per unit)` : ""}`) : rule.basis === "flat" ? `of ${money(rule.flatAmountKobo || 0)} funded commission` : "of eligible transaction value"}</span></div>}
       <dl className="product-terms">
         <div><dt>{isProductSale ? "Price" : "Listed price"}</dt><dd>{product.priceKobo ? money(product.priceKobo) : "Vendor checkout"}</dd></div>
@@ -113,12 +113,70 @@ export function RepCatalog() {
         <div><dt>Refund period</dt><dd>{rule.clawbackDays} days</dd></div>
       </dl>
       <div className="pitch"><Clipboard size={16} /><p>{product.pitchScript}</p></div>
-      {locks(product.id).length ? <ProductLock titles={locks(product.id)} /> : offline ? <button className="button primary" disabled>Connect to the internet to {isProductSale ? "record sales" : "share"}</button>
+      {product.targetCustomers !== null && !isProductSale && <TargetLine started={started} target={product.targetCustomers} />}
+      {targetReached ? <button className="button primary" disabled>Target reached</button>
+        : locks(product.id).length ? <ProductLock titles={locks(product.id)} /> : offline ? <button className="button primary" disabled>Connect to the internet to {isProductSale ? "record sales" : "share"}</button>
         : isProductSale ? (soldOut ? <button className="button primary" disabled>Sold out</button> : <Link className="button primary" to={`/rep/record?product=${product.id}`}>Record a sale <ArrowRight size={16} /></Link>)
         : milestones?.length ? <div className="decision-actions"><Link className="button secondary" to={`/rep/share?product=${product.id}`}>Share</Link><Link className="button primary" to={`/rep/record?product=${product.id}&step=1`}>Record step 1 <ArrowRight size={16} /></Link></div>
         : <Link className="button primary" to={`/rep/share?product=${product.id}`}>Share this offer <ArrowRight size={16} /></Link>}
     </article>;
     })}</div> : <EmptyState title="No matching offers" detail="Try another search or category." />}
+  </RepFrame>;
+}
+
+/** "143 of 200 customers" with a bar, for products with a target. */
+function TargetLine({ started, target }: { started: number; target: number }) {
+  const left = Math.max(target - started, 0);
+  return <div className="target-line"><div className="target-bar" role="img" aria-label={`${started} of ${target} customers`}><span style={{ width: `${Math.min(100, Math.round((started / Math.max(target, 1)) * 100))}%` }} /></div>
+    <small>{left ? `${started} of ${target} customers started · ${left} left` : `All ${target} customers started`}</small></div>;
+}
+
+/** Everything about one product: photos, the full pitch, what it pays and when, proof per step, and the rep's customers in it. */
+export function RepProduct() {
+  const { token } = useWorkspace();
+  const { id } = useParams();
+  const query = trpc.rep.catalog.useQuery({ token });
+  const locks = useProductLocks();
+  const row = (query.data || []).find(({ product }) => product.id === Number(id));
+  if (query.isLoading) return <RepFrame title="Product" subtitle="Loading…"><Loading label="Loading the product…" /></RepFrame>;
+  if (query.error) return <RepFrame title="Product" subtitle=""><ErrorState message={query.error.message} retry={query.refetch} /></RepFrame>;
+  if (!row) return <RepFrame title="Product not found" subtitle="It may have been paused or taken down."><Link className="button secondary" to="/rep/catalog">Back to products</Link></RepFrame>;
+  const { product, rule, milestones, vendorName, vendorQualityScore, images, soldOut, started, targetReached } = row;
+  const isProductSale = rule.triggerEvent === "sale";
+  const repShare = (kobo: number) => kobo - Math.round(kobo * 0.2);
+  const locked = locks(product.id);
+  return <RepFrame title={product.name} subtitle={`${vendorName} · ${productCategoryLabel(product.category)}`}>
+    <p><Link to="/rep/catalog">← All products</Link></p>
+    {images.length > 0 && <div className="product-gallery">{images.map((url) => <img key={url} src={url} alt={product.name} loading="lazy" />)}</div>}
+    <Panel title="What to tell customers">
+      <div className="pitch"><Clipboard size={16} /><p className="user-text">{product.pitchScript || product.description}</p></div>
+      {product.landingUrl && <p className="panel-note">Customers go to <a href={product.landingUrl} target="_blank" rel="noreferrer">{product.landingUrl}</a></p>}
+      <p className="panel-note">Vendor quality {vendorQualityScore}/100.</p>
+    </Panel>
+    <Panel title={milestones.length ? "How you're paid: in steps" : "How you're paid"}>
+      {milestones.length ? <>
+        <ol className="product-step-list">{milestones.map((step) => <li key={step.step}>
+          <div><strong>Step {step.step}: {step.name}</strong><span>You earn {money(repShare(step.flatAmountKobo))}</span></div>
+          {step.proofHint && <small>Proof to send: {step.proofHint}</small>}
+        </li>)}</ol>
+        <p className="panel-note">Total per customer: {money(milestones.reduce((sum, step) => sum + repShare(step.flatAmountKobo), 0))}. Record each step for the same customer, in order. Step 2 can be recorded once step 1 is verified.</p>
+      </> : <dl className="product-terms">
+        <div><dt>You earn</dt><dd>{rule.basis === "flat" ? money(repShare(rule.flatAmountKobo || 0)) : `${((rule.pctBps || 0) / 100 * 0.8).toFixed(1)}% of the sale`}{isProductSale && rule.basis === "flat" ? " per unit" : ""}</dd></div>
+        <div><dt>You earn when</dt><dd>{isProductSale ? "your sale is approved" : rule.triggerEvent.replaceAll("_", " ")}</dd></div>
+        {isProductSale && <div><dt>Price</dt><dd>{money(product.priceKobo)}</dd></div>}
+        {isProductSale && <div><dt>In stock</dt><dd>{soldOut ? "Sold out" : product.stockQuantity === null ? "Available" : product.stockQuantity}</dd></div>}
+      </dl>}
+      <dl className="product-terms"><div><dt>{isProductSale ? "Paid to your bank" : "Waiting period"}</dt><dd>{isProductSale ? "as soon as it's approved" : `${rule.confirmDays} days`}</dd></div><div><dt>Refund period</dt><dd>{rule.clawbackDays} days</dd></div></dl>
+      {product.targetCustomers !== null && !isProductSale && <TargetLine started={started} target={product.targetCustomers} />}
+      <div className="decision-actions">
+        {targetReached ? <button className="button primary" disabled>Target reached</button>
+          : locked.length ? <ProductLock titles={locked} />
+          : isProductSale ? (soldOut ? <button className="button primary" disabled>Sold out</button> : <Link className="button primary" to={`/rep/record?product=${product.id}`}>Record a sale <ArrowRight size={16} /></Link>)
+          : <><Link className="button secondary" to={`/rep/share?product=${product.id}`}>Share</Link>{milestones.length ? <Link className="button primary" to={`/rep/record?product=${product.id}&step=1`}>Record step 1 <ArrowRight size={16} /></Link> : null}</>}
+      </div>
+      {targetReached && <p className="panel-footnote">This product has all the customers the vendor asked for. Customers you've already started can still finish their steps below.</p>}
+    </Panel>
+    {milestones.length > 0 && <MilestoneTracker productId={product.id} />}
   </RepFrame>;
 }
 
@@ -392,14 +450,14 @@ function RecordSaleForm() {
  * For products that pay in steps: one line per customer the rep is working on, showing which steps are done, which
  * is waiting, and a link to record the next one.
  */
-function MilestoneTracker() {
+function MilestoneTracker({ productId }: { productId?: number } = {}) {
   const { token } = useWorkspace();
   const list = trpc.rep.recordedSales.useQuery({ token });
   const catalog = trpc.rep.catalog.useQuery({ token });
   const customers = useMemo(() => {
     const groups = new Map<string, { productId: number; productName: string; last4: string; latest: Date; byStep: Map<number, string> }>();
     for (const row of [...(list.data || [])].reverse()) {
-      if (!row.milestoneStep) continue;
+      if (!row.milestoneStep || (productId && row.sale.productId !== productId)) continue;
       const key = `${row.sale.productId}:${row.sale.customerPhoneHash}`;
       const group = groups.get(key) || { productId: row.sale.productId, productName: row.productName, last4: row.sale.customerPhoneLast4, latest: new Date(row.sale.createdAt), byStep: new Map<number, string>() };
       // Oldest first, so the latest record of a step wins.
@@ -408,7 +466,7 @@ function MilestoneTracker() {
       groups.set(key, group);
     }
     return [...groups.values()].sort((a, b) => b.latest.getTime() - a.latest.getTime());
-  }, [list.data]);
+  }, [list.data, productId]);
   if (!customers.length) return null;
   return <Panel title="Customers in progress" action={<span className="result-count">Products paid in steps</span>}>
     <ul className="milestone-tracker">{customers.map((customer) => {

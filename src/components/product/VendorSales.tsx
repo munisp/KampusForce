@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CheckCircle2, Clock3, ImagePlus, Pause, Pencil, Play, Trash2, X } from "lucide-react";
+import { CheckCircle2, Clock3, Eye, ImagePlus, Pause, Pencil, Play, Trash2, X } from "lucide-react";
 import { EmptyState, Panel } from "./WorkspaceLayout";
 import { Loading, ErrorState } from "./Loading";
 import { money, shortDate, StateBadge } from "@/lib/format";
@@ -98,10 +98,11 @@ export function VendorWalletHistory() {
 }
 
 type CatalogRow = {
-  product: { id: number; name: string; description: string; category: string; priceKobo: number; landingUrl: string; status: string; stockQuantity: number | null; vendorRef: string; heldReason: string | null };
+  product: { id: number; name: string; description: string; category: string; priceKobo: number; landingUrl: string; status: string; stockQuantity: number | null; vendorRef: string; heldReason: string | null; targetCustomers: number | null };
   rule: { basis: "flat" | "pct"; pctBps: number | null; flatAmountKobo: number | null; triggerEvent: string; clawbackDays: number };
   images: string[];
   milestones?: { step: number; name: string; proofHint: string | null; flatAmountKobo: number }[];
+  started?: number;
 };
 
 /** The vendor's products: photos, details, price, stock, and whether reps can sell it. */
@@ -114,10 +115,11 @@ export function VendorProducts({ catalog, onChanged }: { catalog: CatalogRow[]; 
 
 function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () => void }) {
   const { token } = useWorkspace();
-  const { product, rule, images, milestones } = row;
+  const { product, rule, images, milestones, started = 0 } = row;
+  const [details, setDetails] = useState(false);
   const isProductSale = rule.triggerEvent === "sale";
   const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState({ name: product.name, description: product.description, category: product.category, price: String(product.priceKobo / 100), stock: product.stockQuantity === null ? "" : String(product.stockQuantity), link: product.landingUrl });
+  const [form, setForm] = useState({ name: product.name, description: product.description, category: product.category, price: String(product.priceKobo / 100), stock: product.stockQuantity === null ? "" : String(product.stockQuantity), link: product.landingUrl, target: product.targetCustomers === null ? "" : String(product.targetCustomers) });
   const [uploading, setUploading] = useState("");
   const update = trpc.vendor.updateProduct.useMutation({ onSuccess: () => { setEditing(false); onChanged(); } });
   const status = trpc.vendor.setProductStatus.useMutation({ onSuccess: onChanged });
@@ -136,13 +138,14 @@ function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () 
       {images.map((url) => <figure key={url}><img src={url} alt={product.name} loading="lazy" /><button className="icon-button" aria-label="Remove this photo" disabled={removeImage.isPending} onClick={() => removeImage.mutate({ token, imageId: Number(url.split("/").pop()) })}><Trash2 size={13} /></button></figure>)}
       {images.length < 6 && <label className="photo-add"><ImagePlus size={18} /><span>{uploading || "Add photo"}</span><input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={Boolean(uploading)} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label>}
     </div>
-    {editing ? <form className="form-stack" onSubmit={(e) => { e.preventDefault(); update.mutate({ token, productId: product.id, name: form.name, description: form.description, category: form.category, priceKobo: Math.round(Number(form.price || 0) * 100), stockQuantity: form.stock === "" ? null : Number(form.stock), landingUrl: form.link || undefined }); }}>
+    {editing ? <form className="form-stack" onSubmit={(e) => { e.preventDefault(); update.mutate({ token, productId: product.id, name: form.name, description: form.description, category: form.category, priceKobo: Math.round(Number(form.price || 0) * 100), stockQuantity: form.stock === "" ? null : Number(form.stock), landingUrl: form.link || undefined, ...(isProductSale ? {} : { targetCustomers: form.target === "" ? null : Number(form.target) }) }); }}>
       <label>Product name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} minLength={3} required /></label>
       <label>Description<textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} minLength={10} required /></label>
       <div className="form-row">
         <label htmlFor={`edit-category-${product.id}`}>Category<CategoryPicker id={`edit-category-${product.id}`} value={form.category} onChange={(category) => setForm({ ...form, category })} /></label>
         <label>Price (₦)<input type="number" min={isProductSale ? 1 : 0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required={isProductSale} /></label>
         {isProductSale && <label>In stock<input type="number" min="0" step="1" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="Not tracked" /></label>}
+        {!isProductSale && <label>Customers you need<input type="number" min="1" step="1" value={form.target} onChange={(e) => setForm({ ...form, target: e.target.value })} placeholder="No limit" /></label>}
       </div>
       <label>Link customers go to {isProductSale && <span className="optional">optional</span>}<input type="url" placeholder="https://" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} required={!isProductSale} /></label>
       <div className="decision-actions"><button type="button" className="button secondary small" onClick={() => setEditing(false)}><X size={13} />Cancel</button><button className="button primary small" disabled={update.isPending}>Save changes</button></div>
@@ -154,8 +157,11 @@ function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () 
         {isProductSale && <div><dt>In stock</dt><dd>{product.stockQuantity === null ? "Not tracked" : product.stockQuantity === 0 ? "Sold out" : product.stockQuantity}</dd></div>}
         <div><dt>Commission</dt><dd>{commission}</dd></div>
         <div><dt>Refund period</dt><dd>{rule.clawbackDays} days</dd></div>
+        {!isProductSale && <div><dt>Customers</dt><dd>{product.targetCustomers === null ? `${started} started` : `${started} of ${product.targetCustomers}${started >= product.targetCustomers ? " · target reached" : ""}`}</dd></div>}
       </dl>
+      {!isProductSale && product.targetCustomers !== null && <TargetBar started={started} target={product.targetCustomers} />}
       <div className="decision-actions">
+        <button className="button secondary small" aria-expanded={details} onClick={() => setDetails(!details)}><Eye size={13} />{details ? "Hide details" : "Details"}</button>
         <button className="button secondary small" onClick={() => setEditing(true)}><Pencil size={13} />Edit</button>
         {product.heldReason ? null : product.status === "active"
           ? <button className="button secondary small" disabled={status.isPending} onClick={() => status.mutate({ token, productId: product.id, status: "paused" })}><Pause size={13} />Pause sales</button>
@@ -165,6 +171,34 @@ function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () 
         ? <p className="form-error" role="status">KampusForce took this product down: {product.heldReason} Reps can't see it. Contact Operations to have it put back.</p>
         : product.status !== "active" && <p className="panel-footnote"><Clock3 size={13} /> Paused: reps can't see or record sales of this product.</p>}
     </div>}
+    {details && !editing && <VendorProductDetails productId={product.id} milestones={milestones || []} isProductSale={isProductSale} />}
     {error && <p className="form-error" role="alert">{error.message}</p>}
   </article>;
+}
+
+/** How far a product is toward the number of customers the vendor asked for. */
+export function TargetBar({ started, target }: { started: number; target: number }) {
+  const pct = Math.min(100, Math.round((started / Math.max(target, 1)) * 100));
+  return <div className="target-bar" role="img" aria-label={`${started} of ${target} customers`}><span style={{ width: `${pct}%` }} /></div>;
+}
+
+/** The vendor's product page: every step with the proof it asks for, and how many customers are at each step. */
+function VendorProductDetails({ productId, milestones, isProductSale }: { productId: number; milestones: NonNullable<CatalogRow["milestones"]>; isProductSale: boolean }) {
+  const { token } = useWorkspace();
+  const progress = trpc.vendor.productProgress.useQuery({ token, productId });
+  if (progress.isLoading) return <Loading label="Loading progress…" />;
+  if (progress.error) return <ErrorState message={progress.error.message} retry={progress.refetch} />;
+  const data = progress.data!;
+  const steps = milestones.length ? milestones : [{ step: 1, name: isProductSale ? "Sales" : "Customers", proofHint: null, flatAmountKobo: 0 }];
+  return <section className="product-details" aria-label="Product details">
+    <h3>Progress</h3>
+    <div className="table-wrap"><table><thead><tr><th>Step</th><th>Proof asked for</th><th>Being checked</th><th>Approved</th><th>Rejected</th></tr></thead><tbody>
+      {steps.map((step) => {
+        const row = data.steps.find((entry) => entry.step === step.step) || { waiting: 0, verified: 0, rejected: 0 };
+        return <tr key={step.step}><td><strong>{milestones.length ? `${step.step}. ${step.name}` : step.name}</strong>{step.flatAmountKobo ? <small className="table-sub">{money(step.flatAmountKobo)} per customer</small> : null}</td>
+          <td>{step.proofHint || "—"}</td><td>{row.waiting}</td><td>{row.verified}</td><td>{row.rejected}</td></tr>;
+      })}
+    </tbody></table></div>
+    <p className="panel-note">{data.started} customer{data.started === 1 ? "" : "s"} started. Commission so far: {money(data.commissionKobo)} across {data.commissionDeals} approved step{data.commissionDeals === 1 ? "" : "s"}.</p>
+  </section>;
 }
