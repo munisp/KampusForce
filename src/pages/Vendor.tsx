@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleDollarSign, Clock3, Copy, FlaskConical, KeyRound, LifeBuoy, Package, Plus, Radio, Settings2, ShieldCheck, Wallet } from "lucide-react";
-import { EmptyState, Metric, Panel, useSystemStatus, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
+import { EmptyState, Metric, Panel, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
+import { useSystemStatus } from "@/components/product/useSystemStatus";
 import { ErrorState, Loading } from "@/components/product/Loading";
 import { GettingStarted } from "@/components/product/GettingStarted";
 import { CategoryPicker } from "@/components/product/CategoryPicker";
@@ -24,7 +25,8 @@ export default function Vendor() {
   // Re-read the checklist whenever the dashboard data changes (a product listed, funds added, an approval).
   useEffect(() => { if (overview.dataUpdatedAt) onboarding.refetch(); }, [overview.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const utils = trpc.useUtils();
-  const [view, setView] = useState<View>("command");
+  // Back from Flutterwave checkout (?funding=…): open on the Wallet tab, where "Payment confirmed" appears.
+  const [view, setView] = useState<View>(() => new URLSearchParams(window.location.search).get("funding") ? "wallet" : "command");
   // Links to a field (the Getting started checklist) open the tab it's on, then move to it.
   const location = useLocation();
   const hashId = location.hash.slice(1);
@@ -82,10 +84,8 @@ export default function Vendor() {
     const reference = new URLSearchParams(window.location.search).get("funding");
     if (!reference || fundingChecked.current) return;
     fundingChecked.current = true;
-    // Back from Flutterwave: show the Wallet tab, where the result ("Payment confirmed") appears. The page used to stay
-    // on Overview, so a vendor who'd just paid saw no confirmation at all.
+    // The Wallet tab was already chosen when the page opened (see the view state above).
     window.history.replaceState(null, "", "/vendor#funding");
-    setView("wallet");
     confirmFunding.mutate({ token, reference });
   }, [confirmFunding, token]);
   const simulate = trpc.vendor.simulateEvent.useMutation({ onSuccess: refresh });
