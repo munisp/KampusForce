@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, like, lt, or, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { auditLogs, commissionRules, deals, escrowTopups, escrowWallets, identityDocuments, ledgerEntries, products, recordedSales, reps, users, vendorEvents, vendors } from "@db/schema";
 import { getDb } from "../queries/connection";
+import { customersStarted, targetProblem } from "./productTargets";
 import { ensureAttribution } from "./attribution";
 import { ingestVendorEvent, pickUpHeldSales, type VendorEventInput } from "./events";
 import { storeSaleProof } from "./identityDocuments";
@@ -11,6 +12,8 @@ import { notifyUser } from "./notifications";
 import { hashCustomerRef, normalizePhone } from "./security";
 import { InsufficientEscrowError, openDealDispute } from "./ledger";
 import { assertProductTrainingPassed } from "./training";
+import { activeMilestones, milestonesFor, primaryRuleOnly } from "./milestones";
+import { milestoneRecordProblem, type MilestoneStepState } from "../../contracts/milestones";
 
 // A rep records a sale they made, with proof. It shows at once to the rep (waiting for verification) and on the
 // vendor's dashboard. Operations approves or rejects it; the vendor reporting the same customer also verifies it.
@@ -32,8 +35,34 @@ class OutOfStockError extends Error {
 const naira = (kobo: number) => `₦${(kobo / 100).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 
 async function currentRule(productId: number) {
-  const [rule] = await getDb().select().from(commissionRules).where(and(eq(commissionRules.productId, productId), isNull(commissionRules.supersededAt))).orderBy(desc(commissionRules.id)).limit(1);
+  const [rule] = await getDb().select().from(commissionRules).where(and(eq(commissionRules.productId, productId), isNull(commissionRules.supersededAt), primaryRuleOnly)).orderBy(desc(commissionRules.id)).limit(1);
   return rule;
+}
+
+async function ruleById(id: number) {
+  const [rule] = await getDb().select().from(commissionRules).where(eq(commissionRules.id, id)).limit(1);
+  return rule;
+}
+
+/** Deal states that still count as earned (a voided or clawed-back step has to be earned again). */
+const EARNED_DEAL_STATES = ["pending", "confirmed", "payable", "paid", "disputed"] as const;
+
+type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
+
+/**
+ * Where a customer is on a milestone product: per step, verified if a deal pays it (however it was verified), else
+ * the latest record any rep made for it.
+ */
+async function milestoneHistory(tx: Tx | ReturnType<typeof getDb>, productId: number, customerPhoneHash: string, steps: { ruleId: number; step: number; triggerEvent: string }[]): Promise<MilestoneStepState[]> {
+  const records = await tx.select({ ruleId: recordedSales.commissionRuleId, state: recordedSales.state }).from(recordedSales)
+    .where(and(eq(recordedSales.productId, productId), eq(recordedSales.customerPhoneHash, customerPhoneHash), inArray(recordedSales.commissionRuleId, steps.map((s) => s.ruleId))))
+    .orderBy(desc(recordedSales.id));
+  const earned = await tx.select({ trigger: deals.triggerEvent }).from(deals)
+    .where(and(eq(deals.productId, productId), eq(deals.customerPhoneHash, customerPhoneHash), inArray(deals.state, [...EARNED_DEAL_STATES])));
+  return steps.map((step) => ({
+    step: step.step,
+    state: earned.some((deal) => deal.trigger === step.triggerEvent) ? "verified" : (records.find((record) => record.ruleId === step.ruleId)?.state as MilestoneStepState["state"]) ?? null,
+  }));
 }
 
 type Rule = NonNullable<Awaited<ReturnType<typeof currentRule>>>;
@@ -48,7 +77,7 @@ export function expectedSplit(rule: Pick<Rule, "basis" | "pctBps" | "flatAmountK
   }
 }
 
-export async function recordSale(input: { userId: number; productId: number; customerPhone: string; proofBase64: string; note?: string; quantity?: number }) {
+export async function recordSale(input: { userId: number; productId: number; customerPhone: string; proofBase64: string; note?: string; quantity?: number; milestoneStep?: number }) {
   const db = getDb();
   const [rep] = await db.select().from(reps).where(eq(reps.userId, input.userId)).limit(1);
   if (!rep || rep.status !== "active") throw new TRPCError({ code: "FORBIDDEN", message: "Operations needs to activate you before you can record sales." });
@@ -57,7 +86,11 @@ export async function recordSale(input: { userId: number; productId: number; cus
   if (!row || row.vendorStatus !== "active") throw new TRPCError({ code: "NOT_FOUND", message: "Choose a product from the list." });
   const { product } = row;
   await assertProductTrainingPassed(input.userId, product.id);
-  const rule = await currentRule(product.id);
+  // A milestone product is recorded one step at a time, each step under its own rule.
+  const steps = await milestonesFor(product.id);
+  const milestone = steps.length ? steps.find((step) => step.step === input.milestoneStep) : undefined;
+  if (steps.length && !milestone) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose which step you're recording." });
+  const rule = milestone ? await ruleById(milestone.ruleId) : await currentRule(product.id);
   if (!rule) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This product has no commission terms yet, so sales can't be recorded." });
 
   // Product sales record what was sold: units at the listed price, within the stock the vendor has.
@@ -83,14 +116,24 @@ export async function recordSale(input: { userId: number; productId: number; cus
   const sale = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`recorded-sale:${rep.id}:${link.phoneHash}`}))`);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`sale-proof:${proofHash}`}))`);
-    if (isProductSale) {
+    // A product with a target stops taking new customers once it's reached. Only a first step adds a customer.
+    if (product.targetCustomers !== null && !isProductSale && (!milestone || milestone.step === 1)) {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`product-target:${product.id}`}))`);
+      const problem = targetProblem(product.name, product.targetCustomers, (await customersStarted([product.id], tx)).get(product.id) || 0);
+      if (problem) throw new TRPCError({ code: "CONFLICT", message: problem });
+    }
+    if (milestone) {
+      // Steps go in order and each is claimed once per customer (by whichever rep the customer belongs to).
+      const problem = milestoneRecordProblem(milestone.step, steps.length, await milestoneHistory(tx, product.id, link.phoneHash, steps));
+      if (problem) throw new TRPCError({ code: "CONFLICT", message: problem });
+    } else if (isProductSale) {
       // A customer can buy again, but the same sale can't be waiting twice.
       const [waiting] = await tx.select({ id: recordedSales.id }).from(recordedSales)
         .where(and(eq(recordedSales.productId, product.id), eq(recordedSales.customerPhoneHash, link.phoneHash), eq(recordedSales.repId, rep.id), eq(recordedSales.state, "waiting"))).limit(1);
       if (waiting) throw new TRPCError({ code: "CONFLICT", message: "You've already recorded a sale of this product to this customer that's waiting for verification." });
     } else {
       const [existing] = await tx.select({ id: recordedSales.id, state: recordedSales.state }).from(recordedSales)
-        .where(and(eq(recordedSales.vendorId, product.vendorId), eq(recordedSales.customerPhoneHash, link.phoneHash), eq(recordedSales.repId, rep.id))).orderBy(desc(recordedSales.id)).limit(1);
+        .where(and(eq(recordedSales.vendorId, product.vendorId), eq(recordedSales.customerPhoneHash, link.phoneHash), eq(recordedSales.repId, rep.id), isNull(recordedSales.commissionRuleId))).orderBy(desc(recordedSales.id)).limit(1);
       if (existing && existing.state !== "rejected") throw new TRPCError({ code: "CONFLICT", message: existing.state === "waiting" ? "You've already recorded this customer. It's waiting for verification." : "This sale is already verified. It's in your Earnings." });
     }
 
@@ -105,12 +148,13 @@ export async function recordSale(input: { userId: number; productId: number; cus
       customerPhoneHash: link.phoneHash, customerPhoneLast4: phone.slice(-4),
       proofDocumentId: proof.id, note: input.note?.trim() || null,
       quantity, unitPriceKobo, amountKobo,
+      commissionRuleId: milestone ? rule.id : null,
     }).returning();
     return created;
   });
-  await db.insert(auditLogs).values({ actorUserId: input.userId, action: "recorded_sale.created", entityType: "recorded_sale", entityId: String(sale.id), metadataJson: { productId: product.id, vendorId: product.vendorId, quantity, amountKobo } });
+  await db.insert(auditLogs).values({ actorUserId: input.userId, action: "recorded_sale.created", entityType: "recorded_sale", entityId: String(sale.id), metadataJson: { productId: product.id, vendorId: product.vendorId, quantity, amountKobo, ...(milestone ? { milestoneStep: milestone.step } : {}) } });
   if (row.vendorUserId) {
-    await notifyUser({ userId: row.vendorUserId, type: "recorded_sale_created", title: "A campus rep recorded a sale", body: `${isProductSale ? `${quantity} × ${product.name} (${naira(amountKobo || 0)})` : product.name}. KampusForce is checking the proof. You'll see it on your dashboard.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
+    await notifyUser({ userId: row.vendorUserId, type: "recorded_sale_created", title: "A campus rep recorded a sale", body: `${isProductSale ? `${quantity} × ${product.name} (${naira(amountKobo || 0)})` : milestone ? `${product.name}, step ${milestone.step}: ${milestone.name}` : product.name}. KampusForce is checking the proof. You'll see it on your dashboard.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
   }
 
   // The vendor may already have reported this customer (a held sale): that verifies it straight away.
@@ -126,8 +170,15 @@ export async function approveRecordedSale(input: { id: number; reviewerUserId: n
   if (!sale || sale.state !== "waiting") throw new TRPCError({ code: "CONFLICT", message: "This sale isn't waiting for verification any more. Refresh the list." });
   const [vendor] = await db.select().from(vendors).where(eq(vendors.id, sale.vendorId)).limit(1);
   const [product] = await db.select().from(products).where(eq(products.id, sale.productId)).limit(1);
-  const rule = await currentRule(sale.productId);
+  const rule = sale.commissionRuleId ? await ruleById(sale.commissionRuleId) : await currentRule(sale.productId);
   if (!vendor || vendor.status !== "active" || !product || !rule) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "The vendor or product isn't active any more, so this sale can't be approved." });
+  if (rule.supersededAt) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "This product's steps have changed since the sale was recorded. Reject it and ask the rep to record it again." });
+  // A milestone step is approved only after the step before it, for the same customer.
+  if (rule.milestoneStep && rule.milestoneStep > 1) {
+    const steps = await milestonesFor(sale.productId);
+    const history = await milestoneHistory(db, sale.productId, sale.customerPhoneHash, steps);
+    if (history.find((row) => row.step === rule.milestoneStep! - 1)?.state !== "verified") throw new TRPCError({ code: "PRECONDITION_FAILED", message: `Step ${rule.milestoneStep - 1} for this customer isn't verified, so step ${rule.milestoneStep} can't be approved yet.` });
+  }
 
   // The amount the commission is worked out on: a product sale's own total; otherwise Operations reads it off the proof
   // when the commission is a percentage of it.
@@ -221,25 +272,31 @@ export async function rejectRecordedSale(input: { id: number; reviewerUserId: nu
 const listColumns = {
   sale: recordedSales, productName: products.name, vendorName: vendors.companyName, repName: users.name, repCode: reps.code,
   dealState: deals.state, payoutId: deals.payoutId, vendorCommissionKobo: deals.vendorCommissionKobo, repCommissionKobo: deals.repCommissionKobo, platformFeeKobo: deals.platformFeeKobo, refundUntil: deals.clawbackUntil,
+  milestoneStep: commissionRules.milestoneStep, milestoneName: commissionRules.milestoneName, milestoneProofHint: commissionRules.milestoneProofHint,
 };
 
 function recordedSalesQuery() {
   return getDb().select(listColumns).from(recordedSales)
     .innerJoin(products, eq(products.id, recordedSales.productId)).innerJoin(vendors, eq(vendors.id, recordedSales.vendorId))
-    .innerJoin(reps, eq(reps.id, recordedSales.repId)).innerJoin(users, eq(users.id, reps.userId)).leftJoin(deals, eq(deals.id, recordedSales.dealId));
+    .innerJoin(reps, eq(reps.id, recordedSales.repId)).innerJoin(users, eq(users.id, reps.userId)).leftJoin(deals, eq(deals.id, recordedSales.dealId))
+    .leftJoin(commissionRules, eq(commissionRules.id, recordedSales.commissionRuleId));
 }
 
 /** Adds the commission split: the actual one once a sale is verified, otherwise what the current terms would pay. */
 async function withSplit<T extends { sale: typeof recordedSales.$inferSelect; vendorCommissionKobo: number | null; repCommissionKobo: number | null; platformFeeKobo: number | null }>(rows: T[]) {
   const productIds = [...new Set(rows.map((row) => row.sale.productId))];
   const rules = productIds.length ? await getDb().select().from(commissionRules)
-    .where(and(inArray(commissionRules.productId, productIds), isNull(commissionRules.supersededAt))).orderBy(desc(commissionRules.id)) : [];
+    .where(and(inArray(commissionRules.productId, productIds), isNull(commissionRules.supersededAt), primaryRuleOnly)).orderBy(desc(commissionRules.id)) : [];
+  const stepRuleIds = [...new Set(rows.map((row) => row.sale.commissionRuleId).filter((id): id is number => id !== null))];
+  const stepRules = stepRuleIds.length ? await getDb().select().from(commissionRules).where(inArray(commissionRules.id, stepRuleIds)) : [];
+  const steps = await activeMilestones(productIds);
   return rows.map((row) => {
-    const rule = rules.find((candidate) => candidate.productId === row.sale.productId);
+    const rule = row.sale.commissionRuleId ? stepRules.find((candidate) => candidate.id === row.sale.commissionRuleId) : rules.find((candidate) => candidate.productId === row.sale.productId);
     const expected = row.repCommissionKobo === null ? expectedSplit(rule, row.sale.amountKobo, row.sale.quantity) : null;
     return {
       ...row,
       commission: rule ? { basis: rule.basis, pctBps: rule.pctBps, flatAmountKobo: rule.flatAmountKobo, triggerEvent: rule.triggerEvent } : null,
+      milestoneTotal: steps.get(row.sale.productId)?.length ?? null,
       split: row.repCommissionKobo !== null
         ? { vendorCommissionKobo: row.vendorCommissionKobo!, repCommissionKobo: row.repCommissionKobo, platformFeeKobo: row.platformFeeKobo!, final: true }
         : expected ? { ...expected, final: false } : null,
@@ -247,17 +304,65 @@ async function withSplit<T extends { sale: typeof recordedSales.$inferSelect; ve
   });
 }
 
-export async function repRecordedSales(repId: number) {
-  return withSplit(await recordedSalesQuery().where(eq(recordedSales.repId, repId)).orderBy(desc(recordedSales.createdAt)).limit(100));
+/** A page of a list: up to `limit` rows after `cursor` (the last row id the client has). */
+export type PageInput = { limit?: number; cursor?: number | null };
+export const DEFAULT_PAGE = 50;
+export const MAX_PAGE = 100;
+export const pageLimit = (limit?: number) => Math.min(Math.max(Math.trunc(limit ?? DEFAULT_PAGE), 1), MAX_PAGE);
+
+/**
+ * Pages through recorded sales by id ("newest" for history, "oldest" for a queue, so nothing waits forever), with the
+ * true total so the header can say "143 waiting" even when 50 are shown.
+ */
+async function pagedRecordedSales(where: SQL | undefined, order: "newest" | "oldest", page: PageInput) {
+  const limit = pageLimit(page.limit);
+  const after = page.cursor ? (order === "newest" ? lt(recordedSales.id, page.cursor) : gt(recordedSales.id, page.cursor)) : undefined;
+  const rows = await recordedSalesQuery().where(and(where, after)).orderBy(order === "newest" ? desc(recordedSales.id) : asc(recordedSales.id)).limit(limit + 1);
+  const items = rows.slice(0, limit);
+  const [{ total }] = await getDb().select({ total: count() }).from(recordedSales).where(where);
+  return { rows: items, total: Number(total), nextCursor: rows.length > limit ? items[items.length - 1].sale.id : null };
 }
 
-export async function salesToVerify() {
-  const rows = await withSplit(await recordedSalesQuery().where(eq(recordedSales.state, "waiting")).orderBy(desc(recordedSales.createdAt)).limit(100));
+export async function repRecordedSales(repId: number, page: PageInput & { onlyWaiting?: boolean } = {}) {
+  const { rows, ...rest } = await pagedRecordedSales(and(eq(recordedSales.repId, repId), page.onlyWaiting ? eq(recordedSales.state, "waiting") : undefined), "newest", page);
+  return { items: await withSplit(rows), ...rest };
+}
+
+/**
+ * The rep's customers on products paid in steps: each customer's latest state per step, from every record the rep has
+ * (not just the latest page), so a customer with step 2 due never drops off.
+ */
+export async function repMilestoneCustomers(repId: number) {
+  const result = await getDb().execute(sql`
+    select distinct on (rs.product_id, rs.customer_phone_hash, cr.milestone_step)
+      rs.product_id, p.name as product_name, rs.customer_phone_hash, rs.customer_phone_last4, cr.milestone_step as step, rs.state, rs.created_at
+    from recorded_sales rs
+      join commission_rules cr on cr.id = rs.commission_rule_id and cr.milestone_step is not null
+      join products p on p.id = rs.product_id
+    where rs.rep_id = ${repId}
+    order by rs.product_id, rs.customer_phone_hash, cr.milestone_step, rs.id desc`);
+  const rows = (Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows || []) as Array<{ product_id: number; product_name: string; customer_phone_hash: string; customer_phone_last4: string; step: number; state: string; created_at: string | Date }>;
+  const groups = new Map<string, { key: string; productId: number; productName: string; last4: string; latest: string; steps: Record<number, string> }>();
+  for (const row of rows) {
+    const key = `${row.product_id}:${row.customer_phone_hash}`;
+    const group = groups.get(key) || { key, productId: Number(row.product_id), productName: row.product_name, last4: row.customer_phone_last4, latest: new Date(row.created_at).toISOString(), steps: {} };
+    group.steps[Number(row.step)] = row.state;
+    if (new Date(row.created_at).toISOString() > group.latest) group.latest = new Date(row.created_at).toISOString();
+    groups.set(key, group);
+  }
+  // The client keeps only the hash-free key; the phone hash never leaves the server.
+  return [...groups.values()].map((group) => ({ ...group, key: createHash("sha256").update(group.key).digest("hex").slice(0, 16) }))
+    .sort((a, b) => b.latest.localeCompare(a.latest));
+}
+
+export async function salesToVerify(page: PageInput = {}) {
+  const paged = await pagedRecordedSales(eq(recordedSales.state, "waiting"), "oldest", page);
+  const rows = await withSplit(paged.rows);
   // Each vendor's wallet, so Operations sees before approving whether the commission can be paid.
   const vendorIds = [...new Set(rows.map((row) => row.sale.vendorId))];
   const wallets = vendorIds.length ? await getDb().select().from(escrowWallets).where(inArray(escrowWallets.vendorId, vendorIds)) : [];
   const stock = await stockFor(rows.map((row) => row.sale.productId));
-  return rows.map((row) => ({ ...row, vendorWalletKobo: wallets.find((wallet) => wallet.vendorId === row.sale.vendorId)?.balanceKobo ?? 0, stockQuantity: stock.get(row.sale.productId) ?? null }));
+  return { items: rows.map((row) => ({ ...row, vendorWalletKobo: wallets.find((wallet) => wallet.vendorId === row.sale.vendorId)?.balanceKobo ?? 0, stockQuantity: stock.get(row.sale.productId) ?? null })), total: paged.total, nextCursor: paged.nextCursor };
 }
 
 async function stockFor(productIds: number[]) {
@@ -267,15 +372,17 @@ async function stockFor(productIds: number[]) {
 }
 
 /** Every sale reps recorded for this vendor, from the moment it's recorded, with what it cost the vendor once approved. */
-export async function vendorRecordedSales(vendorId: number) {
-  const rows = await withSplit(await recordedSalesQuery().where(eq(recordedSales.vendorId, vendorId)).orderBy(desc(recordedSales.createdAt)).limit(200));
+export async function vendorRecordedSales(vendorId: number, page: PageInput = {}) {
+  const paged = await pagedRecordedSales(eq(recordedSales.vendorId, vendorId), "newest", page);
+  const rows = await withSplit(paged.rows);
+  const [{ waiting }] = await getDb().select({ waiting: count() }).from(recordedSales).where(and(eq(recordedSales.vendorId, vendorId), eq(recordedSales.state, "waiting")));
   const now = Date.now();
-  return rows.map((row) => ({
+  return { total: paged.total, nextCursor: paged.nextCursor, waiting: Number(waiting), items: rows.map((row) => ({
     ...row,
     // Only a sale Operations approved can be disputed by the vendor (one the vendor reported, they refund through their system), within its refund period.
     canDispute: row.sale.state === "verified" && row.sale.verifiedBy === "operations" && Boolean(row.dealState && ["pending", "confirmed", "payable", "paid"].includes(row.dealState))
       && (!row.refundUntil || row.refundUntil.getTime() > now),
-  }));
+  })) };
 }
 
 /** Sales Operations verified for this vendor without the vendor reporting them, so the vendor can check and dispute. */
@@ -306,7 +413,7 @@ export async function vendorWalletHistory(vendorId: number) {
     .innerJoin(deals, eq(deals.id, ledgerEntries.dealId)).innerJoin(products, eq(products.id, deals.productId)).innerJoin(reps, eq(reps.id, deals.repId))
     .where(and(eq(ledgerEntries.account, "vendor_escrow"), eq(deals.vendorId, vendorId))).orderBy(desc(ledgerEntries.createdAt)).limit(200);
   const lines = [
-    ...topups.map((topup) => ({ at: topup.paidAt || topup.createdAt, kind: "funds_added" as const, amountKobo: topup.amountKobo, detail: `Added through Paystack (${topup.reference})`, dealId: null as number | null })),
+    ...topups.map((topup) => ({ at: topup.paidAt || topup.createdAt, kind: "funds_added" as const, amountKobo: topup.amountKobo, detail: `Added through Flutterwave (${topup.reference})`, dealId: null as number | null })),
     ...entries.map(({ entry, productName, repCode }) => ({
       at: entry.createdAt,
       kind: entry.direction === "debit" ? "commission_paid" as const : "commission_returned" as const,

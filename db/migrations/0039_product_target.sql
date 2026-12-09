@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD COLUMN "target_customers" integer;

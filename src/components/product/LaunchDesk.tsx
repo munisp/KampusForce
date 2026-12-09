@@ -47,7 +47,9 @@ export function LaunchDesk() {
       <Metric label="Awaiting review" value={data.summary.awaitingReview} note="You can't approve your own" tone={data.summary.awaitingReview ? "mustard" : "default"} />
       <Metric label="Going live" value={data.summary.canRequestExternalCutover ? "Evidence complete" : "Blocked"} note="Decided outside this app" tone={data.summary.canRequestExternalCutover ? "teal" : "mustard"} />
     </div>
-    <div className="sandbox-banner"><ShieldX size={18} /><p><strong>Not ready for real money yet.</strong> {data.summary.boundary}</p></div>
+    {data.summary.advisory
+      ? <div className="sandbox-banner"><ShieldX size={18} /><p><strong>Real payouts are on, before this checklist is finished.</strong> The owner chose to go live first. Finish and approve each item below; it no longer blocks payouts.</p></div>
+      : <div className="sandbox-banner"><ShieldX size={18} /><p><strong>Not ready for real money yet.</strong> {data.summary.boundary}</p></div>}
     {notice && <p className="success-message" role="status"><Check size={16} />{notice}</p>}
     {error && <p className="form-error" role="alert">{error.message}</p>}
     <Panel title="Connected services" action={<span className="result-count">Mode: {data.configuration.effectiveMode === "live" ? "live" : "test"}</span>}>

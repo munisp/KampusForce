@@ -1,3 +1,4 @@
+import { primaryRuleOnly } from "./milestones";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import {
@@ -109,7 +110,7 @@ export async function createOpportunity(input: {
   const [rep] = await db.select().from(reps).where(eq(reps.id, input.repId)).limit(1);
   const [productRow] = await db.select({ product: products, vendor: vendors, rule: commissionRules }).from(products)
     .innerJoin(vendors, eq(products.vendorId, vendors.id))
-    .leftJoin(commissionRules, and(eq(commissionRules.productId, products.id), isNull(commissionRules.supersededAt)))
+    .leftJoin(commissionRules, and(eq(commissionRules.productId, products.id), isNull(commissionRules.supersededAt), primaryRuleOnly))
     .where(and(eq(products.id, input.productId), eq(products.status, "active"))).limit(1);
   if (!rep || !productRow?.rule) throw new TRPCError({ code: "NOT_FOUND", message: "Active rep or versioned product terms not found" });
   const phoneHash = input.customerPhone ? hashPhone(input.customerPhone) : null;

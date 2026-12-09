@@ -75,7 +75,7 @@ function decryptPayoutAccountNumber(userId: number, row: typeof payoutDestinatio
 const USABLE_CHECKS = ["matched", "approved"];
 
 /**
- * Saves a rep's payout account after asking the bank (through Paystack) whose account it is. The rep only chooses a
+ * Saves a rep's payout account after asking the bank (through Flutterwave) whose account it is. The rep only chooses a
  * bank and types the number; the account name always comes from the bank and is compared with the name Operations
  * confirmed on the rep's ID check. A close-but-not-certain name goes to Operations instead of being refused.
  */

@@ -30,10 +30,8 @@ if (isProduction && process.env.KF_PROVIDER_MODE === "live") {
     validAppUrl = false;
   }
   if (!validAppUrl) throw new Error("Live provider mode requires a valid credential-free HTTPS KF_APP_URL");
-  if (!process.env.PAYSTACK_SECRET_KEY && !process.env.FLUTTERWAVE_SECRET_KEY) throw new Error("Live provider mode requires at least one payout provider credential");
-  if (!process.env.PAYSTACK_SECRET_KEY && process.env.FLUTTERWAVE_SECRET_KEY && !process.env.FLUTTERWAVE_WEBHOOK_HASH) {
-    throw new Error("Flutterwave-only live mode requires FLUTTERWAVE_WEBHOOK_HASH");
-  }
+  if (!process.env.FLUTTERWAVE_SECRET_KEY) throw new Error("Live provider mode requires FLUTTERWAVE_SECRET_KEY");
+  if (!process.env.FLUTTERWAVE_WEBHOOK_HASH) throw new Error("Live provider mode requires FLUTTERWAVE_WEBHOOK_HASH");
   const encodedKey = (process.env.KF_PAYOUT_ENCRYPTION_KEY || "").trim();
   const keyBytes = /^[a-f0-9]{64}$/i.test(encodedKey) ? Buffer.from(encodedKey, "hex") : Buffer.from(encodedKey, "base64");
   if (!encodedKey || keyBytes.length !== 32) throw new Error("Live provider mode requires a 32-byte KF_PAYOUT_ENCRYPTION_KEY as hex or base64");

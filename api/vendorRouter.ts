@@ -1,6 +1,9 @@
-import { confirmEscrowFunding, paystackFundingConfigured, startEscrowFunding, vendorFundingEmail } from "./services/escrowFunding";
+import { confirmEscrowFunding, fundingConfigured, startEscrowFunding, vendorFundingEmail } from "./services/escrowFunding";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
+import { isProductCategory } from "../contracts/productCategories";
+
+const productCategorySchema = z.string().trim().max(80).refine(isProductCategory, "Choose a category from the list.");
 import { TRPCError } from "@trpc/server";
 import {
   attributionRecords,
@@ -23,11 +26,14 @@ import { getDb } from "./queries/connection";
 import { ingestWithDurableRetry } from "./services/ingestionRetries";
 import { activeWebhookCredential, rotateVendorWebhookCredential } from "./services/webhookCredentials";
 import { calculateRuleDryRun, publishRuleDraft } from "./services/rules";
+import { activeMilestones, milestonesFor, primaryRuleOnly } from "./services/milestones";
+import { MAX_MILESTONES, MILESTONE_TRIGGERS, milestoneProblems } from "../contracts/milestones";
 import { escalateSupportTicket, isSlaBreached, resolveSupportTicket, syncSlaBreaches, ticketEvents } from "./services/support";
 import { vendorOnboarding } from "./services/onboarding";
 import { vendorDisputeRecordedSale, vendorOpsVerifiedSales, vendorRecordedSales, vendorWalletHistory } from "./services/recordedSales";
 import { addProductImage, imagesForProducts, removeProductImage, setProductStatus, updateProduct } from "./services/productCatalog";
 import { integrationConfiguration } from "./services/integrationConfig";
+import { customersStarted, productProgress } from "./services/productTargets";
 
 async function currentVendor(userId: number) {
   const [vendor] = await getDb().select().from(vendors).where(eq(vendors.userId, userId)).limit(1);
@@ -51,10 +57,10 @@ const ruleInput = z.object({
 
 export const vendorRouter = createRouter({
   // Every sale reps recorded for this vendor, from the moment it's recorded: waiting, verified or rejected.
-  recordedSales: authedQuery.query(async ({ ctx }) => {
+  recordedSales: authedQuery.input(z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.number().int().positive().nullish() })).query(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
-    return vendorRecordedSales(vendor.id);
+    return vendorRecordedSales(vendor.id, input);
   }),
   walletHistory: authedQuery.query(async ({ ctx }) => {
     requireRole(ctx.user, ["vendor"]);
@@ -64,15 +70,24 @@ export const vendorRouter = createRouter({
   updateProduct: authedQuery.input(z.object({
     productId: z.number().int().positive(),
     name: z.string().trim().min(3).max(180),
-    category: z.enum(["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]),
+    category: productCategorySchema,
     description: z.string().trim().min(10).max(1000),
     priceKobo: z.number().int().min(0).max(100000000000),
     landingUrl: z.string().trim().max(500).refine((u) => !u || u.startsWith("https://"), "The product link must start with https://").optional(),
     stockQuantity: z.number().int().min(0).max(1_000_000).nullable(),
+    targetCustomers: z.number().int().min(1).max(1_000_000).nullable().optional(),
   })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
     return updateProduct({ vendorId: vendor.id, actorUserId: ctx.user.id, ...input, landingUrl: input.landingUrl || null });
+  }),
+  // The vendor's product page: how many customers are at each step, and what the product has cost so far.
+  productProgress: authedQuery.input(z.object({ productId: z.number().int().positive() })).query(async ({ ctx, input }) => {
+    requireRole(ctx.user, ["vendor"]);
+    const vendor = await currentVendor(ctx.user.id);
+    const [owned] = await getDb().select({ id: products.id }).from(products).where(and(eq(products.id, input.productId), eq(products.vendorId, vendor.id))).limit(1);
+    if (!owned) throw new TRPCError({ code: "NOT_FOUND", message: "Product not found." });
+    return productProgress(owned.id);
   }),
   setProductStatus: authedQuery.input(z.object({ productId: z.number().int().positive(), status: z.enum(["active", "paused"]) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
@@ -111,9 +126,11 @@ export const vendorRouter = createRouter({
     const catalog = await getDb().select({ product: products, rule: commissionRules, vendorQualityScore: vendors.qualityScore }).from(products)
       .innerJoin(commissionRules, eq(commissionRules.productId, products.id))
       .innerJoin(vendors, eq(products.vendorId, vendors.id))
-      .where(and(eq(products.vendorId, vendor.id), isNull(commissionRules.supersededAt)))
+      .where(and(eq(products.vendorId, vendor.id), isNull(commissionRules.supersededAt), primaryRuleOnly))
       .orderBy(desc(products.id));
     const photos = await imagesForProducts(catalog.map((row) => row.product.id));
+    const steps = await activeMilestones(catalog.map((row) => row.product.id));
+    const started = await customersStarted(catalog.map((row) => row.product.id));
     const ruleHistory = await getDb().select({ rule: commissionRules, productName: products.name }).from(commissionRules)
       .innerJoin(products, eq(commissionRules.productId, products.id))
       .where(eq(products.vendorId, vendor.id)).orderBy(desc(commissionRules.publishedAt)).limit(30);
@@ -146,7 +163,7 @@ export const vendorRouter = createRouter({
         resolved: ingestionRetryRows.filter((retry) => retry.state === "resolved").length,
         payloadRetentionDays: 30,
       },
-      catalog: catalog.map((row) => ({ ...row, images: photos.get(row.product.id) || [] })),
+      catalog: catalog.map((row) => ({ ...row, milestones: steps.get(row.product.id) || [], images: photos.get(row.product.id) || [], started: started.get(row.product.id) || 0 })),
       ruleHistory,
       drafts,
       wallet,
@@ -156,7 +173,7 @@ export const vendorRouter = createRouter({
       macros,
     };
   }),
-  // Paystack checkout, once a vendor is approved. The escrow is credited when Paystack confirms the payment.
+  // Flutterwave checkout, once a vendor is approved. The escrow is credited when Flutterwave confirms the payment.
   startEscrowFunding: authedQuery.input(z.object({ amountKobo: z.number().int().min(10000).max(1000000000) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
@@ -172,7 +189,7 @@ export const vendorRouter = createRouter({
   }),
   addProduct: authedQuery.input(z.object({
     name: z.string().trim().min(3).max(180),
-    category: z.enum(["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]),
+    category: productCategorySchema,
     description: z.string().trim().min(10).max(1000),
     priceKobo: z.number().int().min(0).max(100000000000),
     landingUrl: z.string().trim().max(500).refine((u) => !u || u.startsWith("https://"), "The product link must start with https://").optional(),
@@ -183,10 +200,26 @@ export const vendorRouter = createRouter({
     // Product sales: units in stock (leave out to not track stock) and how long the vendor has to dispute a sale.
     stockQuantity: z.number().int().min(0).max(1_000_000).optional(),
     refundDays: z.number().int().min(0).max(90).optional(),
+    // How many customers the vendor wants (e.g. 200 shops); new first steps stop once it's reached. Not for product sales.
+    targetCustomers: z.number().int().min(1).max(1_000_000).optional(),
+    // Pay in steps for the same customer (e.g. sign-up, then first orders). Replaces basis/amount/trigger above.
+    milestones: z.array(z.object({
+      name: z.string().trim().min(3).max(80),
+      triggerEvent: z.enum(MILESTONE_TRIGGERS),
+      flatAmountKobo: z.number().int().min(100).max(1000000000),
+      proofHint: z.string().trim().max(200).optional(),
+    })).max(MAX_MILESTONES).optional(),
   })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
     if (vendor.status !== "active") throw new TRPCError({ code: "FORBIDDEN", message: "Your business must be approved before you can list products." });
+    const steps = input.milestones?.length ? input.milestones : null;
+    if (steps) {
+      const problems = milestoneProblems(steps);
+      if (problems.length) throw new TRPCError({ code: "BAD_REQUEST", message: problems[0] });
+      // Step 1's terms stand for the product; every step is a flat amount per customer.
+      Object.assign(input, { basis: "flat", pctBps: undefined, flatAmountKobo: steps[0].flatAmountKobo, triggerEvent: steps[0].triggerEvent });
+    }
     const isProductSale = input.triggerEvent === "sale";
     if (isProductSale && input.priceKobo <= 0) throw new TRPCError({ code: "BAD_REQUEST", message: "Set the price customers pay, so reps know what to charge and the commission can be worked out." });
     if (!isProductSale && !input.landingUrl) throw new TRPCError({ code: "BAD_REQUEST", message: "Add the link customers go to." });
@@ -207,22 +240,30 @@ export const vendorRouter = createRouter({
         vendorId: vendor.id, vendorRef: `v${vendor.id}-${crypto.randomUUID().slice(0, 8)}`, name: input.name, category: input.category, description: input.description,
         priceKobo: input.priceKobo, landingUrl: input.landingUrl || "", pitchScript: input.description, status: "active",
         stockQuantity: isProductSale ? input.stockQuantity ?? null : null,
+        targetCustomers: isProductSale ? null : input.targetCustomers ?? null,
       }).returning();
-      await tx.insert(commissionRules).values({
-        productId: product.id, version: 1, basis: economics.basis, pctBps: economics.pctBps, flatAmountKobo: economics.flatAmountKobo, triggerEvent: economics.triggerEvent,
-        recurrenceMonths: economics.recurrenceMonths, recurrenceIntervalMonths: economics.recurrenceIntervalMonths, confirmDays: economics.confirmDays, clawbackDays: economics.clawbackDays,
-        activationCapPerRepDay: economics.activationCapPerRepDay, publishedAt: new Date(),
-      });
+      const shared = {
+        productId: product.id, version: 1, recurrenceMonths: economics.recurrenceMonths, recurrenceIntervalMonths: economics.recurrenceIntervalMonths,
+        confirmDays: economics.confirmDays, clawbackDays: economics.clawbackDays, activationCapPerRepDay: economics.activationCapPerRepDay, publishedAt: new Date(),
+      };
+      if (steps) {
+        await tx.insert(commissionRules).values(steps.map((step, index) => ({
+          ...shared, basis: "flat" as const, pctBps: null, flatAmountKobo: step.flatAmountKobo, triggerEvent: step.triggerEvent,
+          milestoneStep: index + 1, milestoneName: step.name, milestoneProofHint: step.proofHint || null,
+        })));
+      } else {
+        await tx.insert(commissionRules).values({ ...shared, basis: economics.basis, pctBps: economics.pctBps, flatAmountKobo: economics.flatAmountKobo, triggerEvent: economics.triggerEvent });
+      }
       await tx.insert(auditLogs).values({ actorUserId: ctx.user.id, action: "vendor.product_added", entityType: "product", entityId: String(product.id), metadataJson: { vendorRef: product.vendorRef } });
       return { productId: product.id, vendorRef: product.vendorRef, repCommissionKobo: economics.repCommissionKobo, platformFeeKobo: economics.platformFeeKobo };
     });
   }),
   topupEscrow: authedQuery.input(z.object({ amountKobo: z.number().int().min(10000).max(1000000000) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
-    if (paystackFundingConfigured()) throw new TRPCError({ code: "FORBIDDEN", message: "Escrow is funded through Paystack checkout." });
+    if (fundingConfigured()) throw new TRPCError({ code: "FORBIDDEN", message: "Escrow is funded through online checkout." });
     // Adding money without paying is only for a test setup with no payment provider, never on a live platform.
     if (integrationConfiguration().requestedMode === "live" || process.env.NODE_ENV === "production" && process.env.KF_ALLOW_SANDBOX_TOPUP !== "true") {
-      throw new TRPCError({ code: "FORBIDDEN", message: "Add funds through Paystack checkout." });
+      throw new TRPCError({ code: "FORBIDDEN", message: "Add funds through the online checkout." });
     }
     const vendor = await currentVendor(ctx.user.id);
     return getDb().transaction(async (tx) => {
@@ -236,9 +277,9 @@ export const vendorRouter = createRouter({
         action: "sandbox.escrow_topup",
         entityType: "escrow_wallet",
         entityId: String(vendor.id),
-        metadataJson: { amountKobo: input.amountKobo, balanceKobo: wallet.balanceKobo, provider: "paystack_sandbox" },
+        metadataJson: { amountKobo: input.amountKobo, balanceKobo: wallet.balanceKobo, provider: "sandbox" },
       });
-      return { balanceKobo: wallet.balanceKobo, provider: "paystack_sandbox", status: "funded" };
+      return { balanceKobo: wallet.balanceKobo, provider: "sandbox", status: "funded" };
     });
   }),
   ruleDryRun: authedQuery.input(ruleInput).mutation(async ({ ctx, input }) => {
@@ -249,6 +290,7 @@ export const vendorRouter = createRouter({
     const sampleAmountKobo = input.basis === "pct" ? input.sampleAmountKobo || product.priceKobo : null;
     let economics: ReturnType<typeof calculateRuleDryRun>;
     try {
+      if ((await milestonesFor(product.id)).length) throw new Error("This product pays in steps. Its steps can't be changed here yet: pause it and list a new product with the new steps.");
       economics = calculateRuleDryRun(input, sampleAmountKobo);
     } catch (error) {
       throw new TRPCError({ code: "BAD_REQUEST", message: error instanceof Error ? error.message : "Invalid commission rule" });

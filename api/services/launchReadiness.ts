@@ -11,7 +11,7 @@ const catalog = [
   ["legal.processor_dpas", "legal", "Supplier data agreements signed", "Data processing agreements are signed with our payment, cloud and messaging suppliers.", "A reference for each signed agreement."],
   ["finance.escrow_accounts_live", "finance", "Vendor wallets funded with real money", "Vendor wallets hold real money, and KampusForce doesn't cover for any vendor.", "Provider/account evidence reviewed by Finance."],
   ["finance.payout_runbook", "finance", "Payout runbook approved", "Someone is assigned to run daily payouts, holds, retries and recovery.", "Approved runbook and on-call ownership reference."],
-  ["finance.reconciliation_evidence", "finance", "Bank checks working", "Our records, Paystack and bank statements are being compared using real data.", "A real bank-check report, not test figures."],
+  ["finance.reconciliation_evidence", "finance", "Bank checks working", "Our records, Flutterwave and bank statements are being compared using real data.", "A real bank-check report, not test figures."],
   ["finance.clawback_reserve", "finance", "Refund reserve funded", "Four weeks of expected refunds are set aside from KampusForce's own money.", "Finance reserve calculation and funding evidence."],
   ["finance.withholding_process", "finance", "Tax process approved", "A tax professional owns withholding and reporting.", "Tax adviser-approved process and reporting calendar."],
   ["ops.campus_leads_five", "ops", "Five Campus Leads contracted", "Five launch campuses have contracted Campus Leads and assigned teams.", "Five contractor and assignment references."],
@@ -189,6 +189,8 @@ export async function getLaunchReadiness() {
       allRequiredEvidenceApproved,
       canRequestExternalCutover: allRequiredEvidenceApproved,
       productionReady: false,
+      // The owner switched on live payouts before the checklist is finished.
+      advisory: launchGatesAdvisory(),
       boundary: "This page only records what's been checked. It doesn't switch on real money or prove legal or security compliance.",
     },
     gates,
@@ -197,9 +199,29 @@ export async function getLaunchReadiness() {
   };
 }
 
+/**
+ * The owner can choose to go live before the checklist is finished (KF_LAUNCH_GATES_ADVISORY=true). Live mode is
+ * still required; only the launch-gate check is skipped, and the Launch readiness page says so.
+ */
+export function launchGatesAdvisory(env: NodeJS.ProcessEnv = process.env) {
+  return env.KF_LAUNCH_GATES_ADVISORY === "true";
+}
+
+let advisoryRecorded = false;
+async function recordAdvisoryUse() {
+  if (advisoryRecorded) return;
+  advisoryRecorded = true;
+  await getDb().insert(auditLogs).values({ actorUserId: null, action: "launch_gates.advisory_live_execution", entityType: "launch_gate", entityId: "all",
+    metadataJson: { setting: "KF_LAUNCH_GATES_ADVISORY=true", note: "Live payouts allowed before every required launch gate is approved, by the owner's decision." } }).catch(() => { advisoryRecorded = false; });
+}
+
 /** Guard for every live provider execution path. It deliberately fails closed. */
 export async function assertLiveProviderExecutionAuthorized() {
   requireProviderModeLive();
+  if (launchGatesAdvisory()) {
+    await recordAdvisoryUse();
+    return true;
+  }
   await ensureLaunchGateCatalog();
   const required = await getDb().select({ state: launchGates.state }).from(launchGates).where(eq(launchGates.required, true));
   if (!required.length || required.some((gate) => gate.state !== "approved")) {

@@ -1,32 +1,17 @@
 import { TRPCError } from "@trpc/server";
 
-// A rep's payout account is checked against the bank itself: Paystack's /bank/resolve returns the name the bank holds
-// for an account, and that name is compared with the name Operations confirmed on the rep's ID check. Reps never
-// type a bank code or an account name.
-const PAYSTACK = "https://api.paystack.co";
+import { flutterwave } from "../lib/flutterwave";
 
+// A rep's payout account is checked against the bank itself: Flutterwave's /accounts/resolve returns the name the bank
+// holds for an account, and that name is compared with the name Operations confirmed on the rep's ID check. Reps never
+// type a bank code or an account name.
 export type Bank = { name: string; code: string };
 export type NameCheck = "match" | "review" | "no_match";
 
-function secretKey(env: NodeJS.ProcessEnv = process.env) {
-  const key = (env.PAYSTACK_SECRET_KEY || "").trim();
-  if (!key) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Bank checks aren't set up yet. Ask Operations." });
-  return key;
-}
-
-function testMode(env: NodeJS.ProcessEnv = process.env) {
-  return (env.PAYSTACK_SECRET_KEY || "").trim().startsWith("sk_test");
-}
-
-async function paystackGet(path: string, request: typeof fetch = fetch) {
-  let res: Response;
-  try {
-    res = await request(`${PAYSTACK}${path}`, { headers: { Authorization: `Bearer ${secretKey()}` }, signal: AbortSignal.timeout(15_000) });
-  } catch {
-    throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "We couldn't reach the bank check. Try again in a minute." });
-  }
-  const body = (await res.json().catch(() => ({}))) as { status?: boolean; message?: string; data?: unknown };
-  return { ok: res.ok && body.status === true, status: res.status, data: body.data };
+async function bankCall(path: string, init: RequestInit = {}, request: typeof fetch = fetch) {
+  const res = await flutterwave(path, init, request, 15_000);
+  if (res.status === 0) throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "We couldn't reach the bank check. Try again in a minute." });
+  return res;
 }
 
 // ── Bank list ──────────────────────────────────────────────────────────────
@@ -35,20 +20,18 @@ const BANK_CACHE_MS = 24 * 60 * 60 * 1000;
 
 export async function listBanks(request: typeof fetch = fetch): Promise<Bank[]> {
   if (bankCache && Date.now() - bankCache.at < BANK_CACHE_MS) return bankCache.banks;
-  const res = await paystackGet("/bank?country=nigeria&currency=NGN", request);
+  const res = await bankCall("/banks/NG", {}, request);
   if (!res.ok || !Array.isArray(res.data)) {
     if (bankCache) return bankCache.banks; // a stale list beats no list
     throw new TRPCError({ code: "SERVICE_UNAVAILABLE", message: "We couldn't load the list of banks. Try again in a minute." });
   }
   const seen = new Set<string>();
   const banks: Bank[] = [];
-  for (const row of res.data as Array<{ name?: string; code?: string; active?: boolean }>) {
-    if (!row.code || !row.name || row.active === false || seen.has(row.code)) continue;
+  for (const row of res.data as Array<{ name?: string; code?: string }>) {
+    if (!row.code || !row.name || seen.has(row.code)) continue;
     seen.add(row.code);
     banks.push({ name: row.name.trim(), code: row.code.trim() });
   }
-  // Paystack's test bank resolves account 0000000000 in test mode, so testers have an account that isn't a real person's.
-  if (testMode() && !seen.has("001")) banks.push({ name: "Test Bank (test mode only)", code: "001" });
   banks.sort((a, b) => a.name.localeCompare(b.name, "en-NG"));
   bankCache = { at: Date.now(), banks };
   return banks;
@@ -71,10 +54,10 @@ export function takeLookupAllowance(userId: number, now = Date.now()) {
 export async function resolveBankAccount(accountNumber: string, bankCode: string, request: typeof fetch = fetch) {
   if (!/^\d{10}$/.test(accountNumber)) throw new TRPCError({ code: "BAD_REQUEST", message: "Enter your 10-digit account number." });
   if (!/^\d{3,9}$/.test(bankCode)) throw new TRPCError({ code: "BAD_REQUEST", message: "Choose your bank from the list." });
-  const res = await paystackGet(`/bank/resolve?account_number=${accountNumber}&bank_code=${bankCode}`, request);
+  const res = await bankCall("/accounts/resolve", { method: "POST", body: JSON.stringify({ account_number: accountNumber, account_bank: bankCode }) }, request);
   const data = res.data as { account_name?: string } | undefined;
   if (res.ok && data?.account_name?.trim()) return { accountName: data.account_name.trim().replace(/\s+/g, " ") };
-  if (res.status === 422 || res.status === 400 || res.status === 404) {
+  if (res.status === 422 || res.status === 400 || res.status === 404 || (res.status === 200 && !res.ok)) {
     throw new TRPCError({ code: "BAD_REQUEST", message: "That bank doesn't have this account number. Check both and try again." });
   }
   if (res.status === 429) throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: "The bank check is busy. Try again in a few minutes." });

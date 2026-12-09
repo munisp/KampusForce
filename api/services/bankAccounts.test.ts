@@ -30,13 +30,13 @@ describe("comparing the ID-checked name with the bank's name", () => {
 describe("account lookup", () => {
   const env = process.env;
   const fake = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
-  process.env = { ...env, PAYSTACK_SECRET_KEY: "sk_test_x" };
+  process.env = { ...env, FLUTTERWAVE_SECRET_KEY: "FLWSECK_TEST-x-X" };
 
   it("returns the bank's name for the account", async () => {
-    await expect(resolveBankAccount("0000000000", "001", fake(200, { status: true, data: { account_name: "TEST  ACCOUNT 0000000000" } }))).resolves.toEqual({ accountName: "TEST ACCOUNT 0000000000" });
+    await expect(resolveBankAccount("0000000000", "001", fake(200, { status: "success", data: { account_number: "0000000000", account_name: "TEST  ACCOUNT 0000000000" } }))).resolves.toEqual({ accountName: "TEST ACCOUNT 0000000000" });
   });
   it("says plainly when the bank has no such account", async () => {
-    await expect(resolveBankAccount("0001234567", "058", fake(422, { status: false, message: "Could not resolve account name" }))).rejects.toThrow(/doesn't have this account/);
+    await expect(resolveBankAccount("0001234567", "058", fake(400, { status: "error", message: "Sorry, that account number is invalid, please check and try again" }))).rejects.toThrow(/doesn't have this account/);
   });
   it("never passes when the bank check can't be reached", async () => {
     const down = (async () => { throw new Error("ECONNRESET"); }) as unknown as typeof fetch;
@@ -54,5 +54,15 @@ describe("account lookup", () => {
     expect(() => takeLookupAllowance(777, now + 11)).toThrow(/a lot of accounts/);
     expect(() => takeLookupAllowance(778, now + 11)).not.toThrow();
     expect(() => takeLookupAllowance(777, now + 3_600_001)).not.toThrow();
+  });
+});
+
+describe("Flutterwave key safety", () => {
+  it("refuses a live key until the live cutover is authorised", async () => {
+    const saved = process.env;
+    process.env = { ...saved, FLUTTERWAVE_SECRET_KEY: "FLWSECK-live-X", KF_LIVE_CUTOVER_AUTHORIZED: "false" };
+    const never = (async () => { throw new Error("should not be called"); }) as unknown as typeof fetch;
+    await expect(resolveBankAccount("0000000000", "044", never)).rejects.toThrow(/authorised cutover/);
+    process.env = saved;
   });
 });

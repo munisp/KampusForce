@@ -75,7 +75,7 @@ export default function Ops() {
   if (overview.error) return <WorkspaceLayout title="Operations" subtitle="Confirm sales, pay reps and settle disputes."><ErrorState message={overview.error.message} retry={overview.refetch} /></WorkspaceLayout>;
   const data = overview.data!;
   return <WorkspaceLayout title="Operations" subtitle="Every sale, from confirmation to payment.">
-    {system.testMode && <div className="sandbox-banner"><ShieldCheck size={18} /><p><strong>Test mode.</strong> Payouts here are practice, so no bank transfer happens. Vendor top-ups use Paystack's test system.</p></div>}
+    {system.testMode && <div className="sandbox-banner"><ShieldCheck size={18} /><p><strong>Test mode.</strong> Payouts here are practice, so no bank transfer happens. Vendor top-ups use Flutterwave's test system.</p></div>}
     <WaitingForYou openChecks={() => setView("assurance")} openSales={() => setView("verify")} />
     <div className="workspace-tabs" role="tablist" aria-label="Operations sections"><button className={view === "control" ? "active" : ""} onClick={() => setView("control")}><ReceiptText size={16} />Payments</button><button className={view === "verify" ? "active" : ""} onClick={() => setView("verify")}><ClipboardCheck size={16} />Sales to verify</button><button className={view === "incidents" ? "active" : ""} onClick={() => setView("incidents")}><AlertTriangle size={16} />Problems <span>{data.metrics.openIncidents}</span></button><button className={view === "fraud" ? "active" : ""} onClick={() => setView("fraud")}><Gavel size={16} />Fraud reviews <span>{data.metrics.openFraudCases}</span></button><button className={view === "assurance" ? "active" : ""} onClick={() => setView("assurance")}><ShieldCheck size={16} />Rep & vendor checks</button><button className={view === "privacy" ? "active" : ""} onClick={() => setView("privacy")}><LockKeyhole size={16} />Privacy requests <span>{data.metrics.openDsars + data.metrics.openBreaches}</span></button><button className={view === "products" ? "active" : ""} onClick={() => setView("products")}><Package size={16} />Products</button><button className={view === "support" ? "active" : ""} onClick={() => setView("support")}><LifeBuoy size={16} />Support <span>{data.metrics.openSupport}</span></button><button className={view === "rollout" ? "active" : ""} onClick={() => setView("rollout")}><Building2 size={16} />Campuses</button><button className={view === "leads" ? "active" : ""} onClick={() => setView("leads")}><UsersRound size={16} />Campus leads</button><button className={view === "launch" ? "active" : ""} onClick={() => setView("launch")}><ShieldCheck size={16} />Go-live checklist</button><button className={view === "evidence" ? "active" : ""} onClick={() => setView("evidence")}><ClipboardCheck size={16} />Launch reports</button></div>
     {notice && <p className="success-message" role="status"><Check size={16} />{notice}</p>}{actionError && <p className="form-error" role="alert">{actionError.message}</p>}
@@ -155,10 +155,10 @@ function WaitingForYou({ openChecks, openSales }: { openChecks: () => void; open
   const identity = trpc.identity.overview.useQuery({ token });
   // Bank account names are confirmed by Operations; Finance doesn't get that queue.
   const banks = trpc.ops.bankAccountReviews.useQuery({ token }, { enabled: ["ops", "admin"].includes(user.role) });
-  const sales = trpc.ops.salesToVerify.useQuery({ token });
+  const sales = trpc.ops.salesToVerify.useQuery({ token, limit: 1 });
   const { enrolments, toActivate } = useNewRepCounts();
   const idChecks = (identity.data?.cases || []).filter((c) => ["manual_review", "submitted", "processing"].includes(c.state)).length;
-  const recorded = sales.data?.length || 0;
+  const recorded = sales.data?.total || 0;
   const items = [
     { count: recorded, label: recorded === 1 ? "sale a rep recorded to verify" : "sales reps recorded to verify", onClick: openSales },
     { count: idChecks, label: idChecks === 1 ? "ID or business check to review" : "ID and business checks to review", to: "/identity" },

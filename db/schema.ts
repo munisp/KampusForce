@@ -28,7 +28,7 @@ export const fraudCaseStateEnum = pgEnum("fraud_case_state", ["open", "released"
 export const fraudHoldStateEnum = pgEnum("fraud_hold_state", ["active", "released", "upheld"]);
 export const fraudConductActionEnum = pgEnum("fraud_conduct_action", ["none", "strike", "suspension"]);
 export const vendorStatusEnum = pgEnum("vendor_status", ["pending", "active", "paused"]);
-export const productCategoryEnum = pgEnum("product_category", ["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]);
+// Product categories are checked against contracts/productCategories.ts (no database enum, the list is long and grows).
 export const productStatusEnum = pgEnum("product_status", ["draft", "active", "paused"]);
 export const commissionBasisEnum = pgEnum("commission_basis", ["flat", "pct"]);
 export const commissionTriggerEnum = pgEnum("commission_trigger", ["signup", "kyc_complete", "funded", "first_transaction", "renewal", "sale"]);
@@ -165,7 +165,7 @@ export const products = pgTable("products", {
   vendorId: integer("vendor_id").notNull().references(() => vendors.id),
   vendorRef: varchar("vendor_ref", { length: 100 }).notNull().unique(),
   name: varchar("name", { length: 180 }).notNull(),
-  category: productCategoryEnum("category").notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
   description: text("description").notNull(),
   priceKobo: bigint("price_kobo", { mode: "number" }).notNull().default(0),
   landingUrl: varchar("landing_url", { length: 500 }).notNull(),
@@ -173,6 +173,8 @@ export const products = pgTable("products", {
   status: productStatusEnum("status").notNull().default("draft"),
   // Units the vendor has to sell; null when the vendor doesn't track stock. Goes down when a sale is approved.
   stockQuantity: integer("stock_quantity"),
+  // How many customers the vendor wants (e.g. 200 shops). New first steps stop once it's reached. Null: no target.
+  targetCustomers: integer("target_customers"),
   // Set when Operations takes a product down (for example a misleading or banned listing). The vendor can't put it
   // back on sale until Operations lifts the hold.
   heldReason: varchar("held_reason", { length: 300 }),
@@ -215,6 +217,11 @@ export const commissionRules = pgTable("commission_rules", {
   activationCapPerRepDay: integer("activation_cap_per_rep_day").notNull().default(10),
   publishedAt: timestamp("published_at", { withTimezone: true }).notNull().defaultNow(),
   supersededAt: timestamp("superseded_at", { withTimezone: true }),
+  // Milestone products pay in steps (e.g. 1 "Shop signs up", 2 "Shop's first 2 orders"): one active rule per step, each
+  // with its own trigger. Null on ordinary products, which have a single active rule.
+  milestoneStep: integer("milestone_step"),
+  milestoneName: varchar("milestone_name", { length: 80 }),
+  milestoneProofHint: varchar("milestone_proof_hint", { length: 200 }),
 });
 
 export const commissionRuleDrafts = pgTable("commission_rule_drafts", {
@@ -308,6 +315,8 @@ export const recordedSales = pgTable("recorded_sales", {
   reviewerUserId: integer("reviewer_user_id"),
   reviewReason: varchar("review_reason", { length: 500 }),
   dealId: integer("deal_id").references(() => deals.id),
+  // The milestone (commission rule) this record claims, on milestone products only.
+  commissionRuleId: integer("commission_rule_id").references(() => commissionRules.id),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
 }, (t) => [index("recorded_sale_rep_idx").on(t.repId, t.createdAt), index("recorded_sale_customer_idx").on(t.vendorId, t.customerPhoneHash, t.state)]);

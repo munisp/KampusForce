@@ -25,9 +25,6 @@ export function StateBadge({ state }: { state: string }) {
   return <span className={`state-badge state-${state}`}><span aria-hidden="true" />{stateLabel[state] || state.replaceAll("_", " ")}</span>;
 }
 
-export const productCategories: Record<string, string> = {
-  fintech: "Fintech", airtime_data: "Airtime & data", devices: "Devices", edtech: "Edtech", micro_insurance: "Micro-insurance", other: "Other products",
-};
 
 /** Why a fraud review was opened, in plain words. */
 export const fraudReasonLabel = (reason: string) => ({ activation_velocity: "Many sales in one day", operations_review: "Opened by Operations" } as Record<string, string>)[reason] || reason.replaceAll("_", " ");

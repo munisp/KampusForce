@@ -236,6 +236,8 @@ export async function ingestVendorEvent(vendorKey: string, payload: VendorEventI
         .where(and(
           eq(recordedSales.vendorId, vendor.id), eq(recordedSales.customerPhoneHash, phoneHash), eq(recordedSales.repId, attribution.repId), eq(recordedSales.state, "waiting"),
           ...(payload.type === "sale" ? [eq(recordedSales.productId, product.id)] : []),
+          // A milestone step is verified only by its own event; ordinary records by any event that pays.
+          rule.milestoneStep ? eq(recordedSales.commissionRuleId, rule.id) : isNull(recordedSales.commissionRuleId),
         )).returning({ id: recordedSales.id });
       // A product sale the vendor reports comes off their stock (never below zero: the vendor's own system is the record).
       if (payload.type === "sale") {

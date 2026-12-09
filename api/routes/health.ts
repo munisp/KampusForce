@@ -8,7 +8,7 @@ import { notificationDeliveryConfiguration } from "../services/notificationDeliv
 
 export const healthRoutes = new Hono();
 
-const paymentsTest = () => (process.env.PAYSTACK_SECRET_KEY || "").trim().startsWith("sk_test_");
+const paymentsTest = () => (process.env.FLUTTERWAVE_SECRET_KEY || "").includes("_TEST");
 
 healthRoutes.get("/live", (c) => {
   const configuration = integrationConfiguration();

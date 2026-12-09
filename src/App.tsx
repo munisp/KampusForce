@@ -18,6 +18,7 @@ const RepOverview = lazy(() => import("@/pages/Rep").then((module) => ({ default
 const RepCatalog = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepCatalog })));
 const RepShare = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepShare })));
 const RepAssist = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepAssist })));
+const RepProduct = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepProduct })));
 const RepRecordSale = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepRecordSale })));
 const RepEarnings = lazy(() => import("@/pages/Rep").then((module) => ({ default: module.RepEarnings })));
 
@@ -42,6 +43,7 @@ export default function App() {
     <Route path="/rep/catalog" element={<Protected roles={["rep"]}><RepCatalog /></Protected>} />
     <Route path="/rep/share" element={<Protected roles={["rep"]}><RepShare /></Protected>} />
     <Route path="/rep/assist" element={<Protected roles={["rep"]}><RepAssist /></Protected>} />
+    <Route path="/rep/product/:id" element={<Protected roles={["rep"]}><RepProduct /></Protected>} />
     <Route path="/rep/record" element={<Protected roles={["rep"]}><RepRecordSale /></Protected>} />
     <Route path="/rep/claim" element={<Navigate to="/rep/record" replace />} />
     <Route path="/rep/earnings" element={<Protected roles={["rep"]}><RepEarnings /></Protected>} />
