@@ -14,6 +14,7 @@ import { InsufficientEscrowError, openDealDispute } from "./ledger";
 import { assertProductTrainingPassed } from "./training";
 import { activeMilestones, milestonesFor, primaryRuleOnly } from "./milestones";
 import { milestoneRecordProblem, type MilestoneStepState } from "../../contracts/milestones";
+import { notifyVendorTeam } from "./vendorTeam";
 
 // A rep records a sale they made, with proof. It shows at once to the rep (waiting for verification) and on the
 // vendor's dashboard. Operations approves or rejects it; the vendor reporting the same customer also verifies it.
@@ -153,8 +154,8 @@ export async function recordSale(input: { userId: number; productId: number; cus
     return created;
   });
   await db.insert(auditLogs).values({ actorUserId: input.userId, action: "recorded_sale.created", entityType: "recorded_sale", entityId: String(sale.id), metadataJson: { productId: product.id, vendorId: product.vendorId, quantity, amountKobo, ...(milestone ? { milestoneStep: milestone.step } : {}) } });
-  if (row.vendorUserId) {
-    await notifyUser({ userId: row.vendorUserId, type: "recorded_sale_created", title: "A campus rep recorded a sale", body: `${isProductSale ? `${quantity} × ${product.name} (${naira(amountKobo || 0)})` : milestone ? `${product.name}, step ${milestone.step}: ${milestone.name}` : product.name}. KampusForce is checking the proof. You'll see it on your dashboard.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
+  {
+    await notifyVendorTeam(product.vendorId, { type: "recorded_sale_created", title: "A campus rep recorded a sale", body: `${isProductSale ? `${quantity} × ${product.name} (${naira(amountKobo || 0)})` : milestone ? `${product.name}, step ${milestone.step}: ${milestone.name}` : product.name}. KampusForce is checking the proof. You'll see it on your dashboard.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
   }
 
   // The vendor may already have reported this customer (a held sale): that verifies it straight away.
@@ -263,9 +264,8 @@ export async function rejectRecordedSale(input: { id: number; reviewerUserId: nu
   await db.insert(auditLogs).values({ actorUserId: input.reviewerUserId, action: "recorded_sale.rejected", entityType: "recorded_sale", entityId: String(sale.id), metadataJson: { reason: input.reason } });
   const [rep] = await db.select({ userId: reps.userId }).from(reps).where(eq(reps.id, sale.repId)).limit(1);
   const [product] = await db.select({ name: products.name }).from(products).where(eq(products.id, sale.productId)).limit(1);
-  const [vendor] = await db.select({ userId: vendors.userId }).from(vendors).where(eq(vendors.id, sale.vendorId)).limit(1);
   if (rep) await notifyUser({ userId: rep.userId, type: "recorded_sale_rejected", title: "A sale you recorded wasn't verified", body: `Operations couldn't verify the ${product?.name || "product"} sale: ${input.reason}`, href: "/rep/record", entityType: "recorded_sale", entityId: sale.id });
-  if (vendor?.userId) await notifyUser({ userId: vendor.userId, type: "recorded_sale_rejected_vendor", title: "A rep's sale wasn't verified", body: `Operations rejected a ${product?.name || "product"} sale a campus rep recorded. Nothing was paid from your wallet.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
+  await notifyVendorTeam(sale.vendorId, { type: "recorded_sale_rejected_vendor", title: "A rep's sale wasn't verified", body: `Operations rejected a ${product?.name || "product"} sale a campus rep recorded. Nothing was paid from your wallet.`, href: "/vendor", entityType: "recorded_sale", entityId: sale.id });
   return { id: sale.id, state: "rejected" as const };
 }
 

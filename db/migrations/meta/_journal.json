@@ -281,6 +281,13 @@
       "when": 1796821976282,
       "tag": "0039_product_target",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796827338988,
+      "tag": "0040_vendor_members",
+      "breakpoints": true
     }
   ]
 }

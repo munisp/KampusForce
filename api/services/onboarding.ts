@@ -1,6 +1,7 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
-import { attributionRecords, enrollmentAttestations, escrowWallets, identityCases, payoutDestinations, products, reps, users, vendors } from "@db/schema";
+import { attributionRecords, enrollmentAttestations, escrowWallets, identityCases, payoutDestinations, products, reps, users } from "@db/schema";
 import { getDb } from "../queries/connection";
+import { vendorAccess } from "./vendorTeam";
 
 // "Getting started" for a new vendor or campus rep: each step's state comes from the real records, so the list says
 // exactly what to do next and what the person is waiting on.
@@ -31,7 +32,7 @@ function finish(steps: OnboardingStep[]): Onboarding {
 
 export async function vendorOnboarding(userId: number): Promise<Onboarding> {
   const db = getDb();
-  const [vendor] = await db.select().from(vendors).where(eq(vendors.userId, userId)).limit(1);
+  const vendor = (await vendorAccess(userId))?.vendor;
   if (!vendor) return { steps: [], complete: true };
   const [kyb] = await db.select({ state: identityCases.state }).from(identityCases)
     .where(and(eq(identityCases.caseType, "vendor_kyb"), eq(identityCases.subjectType, "vendor"), eq(identityCases.subjectId, vendor.id)))

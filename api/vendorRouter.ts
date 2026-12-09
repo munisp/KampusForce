@@ -34,11 +34,14 @@ import { vendorDisputeRecordedSale, vendorOpsVerifiedSales, vendorRecordedSales,
 import { addProductImage, imagesForProducts, removeProductImage, setProductStatus, updateProduct } from "./services/productCatalog";
 import { integrationConfiguration } from "./services/integrationConfig";
 import { customersStarted, productProgress } from "./services/productTargets";
+import { inviteVendorAdmin, listVendorTeam, removeVendorAdmin, vendorAccess } from "./services/vendorTeam";
 
-async function currentVendor(userId: number) {
-  const [vendor] = await getDb().select().from(vendors).where(eq(vendors.userId, userId)).limit(1);
-  if (!vendor) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
-  return vendor;
+// The business this login works for. Owners and admins share it; `owner` limits money and team changes to the owner.
+async function currentVendor(userId: number, options: { owner?: boolean } = {}) {
+  const access = await vendorAccess(userId);
+  if (!access) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
+  if (options.owner && access.role !== "owner") throw new TRPCError({ code: "FORBIDDEN", message: "Only the account owner can do this. Ask them to do it for you." });
+  return access.vendor;
 }
 
 const ruleInput = z.object({
@@ -56,6 +59,23 @@ const ruleInput = z.object({
 });
 
 export const vendorRouter = createRouter({
+  // The people who can work in this business's workspace. Everyone on the team sees it; only the owner changes it.
+  team: authedQuery.query(async ({ ctx }) => {
+    requireRole(ctx.user, ["vendor"]);
+    const access = await vendorAccess(ctx.user.id);
+    if (!access) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
+    return { myRole: access.role, members: await listVendorTeam(access.vendor) };
+  }),
+  inviteAdmin: authedQuery.input(z.object({ email: z.string().trim().email().max(320), firstName: z.string().trim().min(1).max(80), lastName: z.string().trim().min(1).max(80) })).mutation(async ({ ctx, input }) => {
+    requireRole(ctx.user, ["vendor"]);
+    const vendor = await currentVendor(ctx.user.id, { owner: true });
+    return inviteVendorAdmin({ actor: ctx.user, vendor, ...input });
+  }),
+  removeAdmin: authedQuery.input(z.object({ userId: z.number().int().positive() })).mutation(async ({ ctx, input }) => {
+    requireRole(ctx.user, ["vendor"]);
+    const vendor = await currentVendor(ctx.user.id, { owner: true });
+    return removeVendorAdmin({ actor: ctx.user, vendor, userId: input.userId });
+  }),
   // Every sale reps recorded for this vendor, from the moment it's recorded: waiting, verified or rejected.
   recordedSales: authedQuery.input(z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.number().int().positive().nullish() })).query(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
@@ -121,7 +141,9 @@ export const vendorRouter = createRouter({
   }),
   overview: authedQuery.query(async ({ ctx }) => {
     requireRole(ctx.user, ["vendor"]);
-    const vendor = await currentVendor(ctx.user.id);
+    const access = await vendorAccess(ctx.user.id);
+    if (!access) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
+    const { vendor, role: myRole } = access;
     await syncSlaBreaches(vendor.id);
     const catalog = await getDb().select({ product: products, rule: commissionRules, vendorQualityScore: vendors.qualityScore }).from(products)
       .innerJoin(commissionRules, eq(commissionRules.productId, products.id))
@@ -156,6 +178,7 @@ export const vendorRouter = createRouter({
       csatRatings: supportCases.filter(({ ticket }) => ticket.csat).length,
     };
     return {
+      myRole,
       vendor: { id: vendor.id, companyName: vendor.companyName, webhookKey: vendor.webhookKey, webhookKeyVersion: credential?.keyVersion || 1, status: vendor.status, supportSlaHours: vendor.supportSlaHours, qualityScore: vendor.qualityScore },
       ingestion: {
         retryScheduled: ingestionRetryRows.filter((retry) => retry.state === "retry_scheduled").length,
@@ -176,7 +199,7 @@ export const vendorRouter = createRouter({
   // Flutterwave checkout, once a vendor is approved. The escrow is credited when Flutterwave confirms the payment.
   startEscrowFunding: authedQuery.input(z.object({ amountKobo: z.number().int().min(10000).max(1000000000) })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
-    const vendor = await currentVendor(ctx.user.id);
+    const vendor = await currentVendor(ctx.user.id, { owner: true });
     if (vendor.status !== "active") throw new TRPCError({ code: "FORBIDDEN", message: "Your business must be approved before you can add funds." });
     return startEscrowFunding({ vendorId: vendor.id, email: await vendorFundingEmail(vendor.id), amountKobo: input.amountKobo, actorUserId: ctx.user.id });
   }),
@@ -265,7 +288,7 @@ export const vendorRouter = createRouter({
     if (integrationConfiguration().requestedMode === "live" || process.env.NODE_ENV === "production" && process.env.KF_ALLOW_SANDBOX_TOPUP !== "true") {
       throw new TRPCError({ code: "FORBIDDEN", message: "Add funds through the online checkout." });
     }
-    const vendor = await currentVendor(ctx.user.id);
+    const vendor = await currentVendor(ctx.user.id, { owner: true });
     return getDb().transaction(async (tx) => {
       const [wallet] = await tx.update(escrowWallets).set({
         balanceKobo: sql`${escrowWallets.balanceKobo} + ${input.amountKobo}`,
@@ -354,7 +377,7 @@ export const vendorRouter = createRouter({
   }),
   rotateWebhookCredential: authedQuery.mutation(async ({ ctx }) => {
     requireRole(ctx.user, ["vendor"]);
-    const vendor = await currentVendor(ctx.user.id);
+    const vendor = await currentVendor(ctx.user.id, { owner: true });
     return rotateVendorWebhookCredential(ctx.user.id, vendor.id);
   }),
   simulateEvent: authedQuery.input(z.object({ productRef: z.string(), type: z.enum(["account_created", "kyc_complete", "funded", "first_transaction", "renewal", "refund", "sale"]), customerPhone: z.string(), amountKobo: z.number().int().positive().optional() })).mutation(async ({ ctx, input }) => {

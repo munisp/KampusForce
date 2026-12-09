@@ -1,7 +1,8 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { campusLeadAssignments, reps, users, vendors, type User } from "@db/schema";
+import { campusLeadAssignments, reps, users, type User } from "@db/schema";
 import { getDb } from "../queries/connection";
+import { vendorIdForUser } from "./vendorTeam";
 
 export type SalesActor = {
   userId: number;
@@ -15,14 +16,14 @@ export type SalesActor = {
 export async function salesActorForUser(user: User): Promise<SalesActor> {
   const db = getDb();
   const [rep] = await db.select().from(reps).where(eq(reps.userId, user.id)).limit(1);
-  const [vendor] = await db.select().from(vendors).where(eq(vendors.userId, user.id)).limit(1);
+  const vendorId = user.role === "vendor" ? await vendorIdForUser(user.id) : null;
   return {
     userId: user.id,
     role: user.role,
     repId: rep?.id,
     campusId: rep?.campusId,
     tier: rep?.tier,
-    vendorId: vendor?.id,
+    vendorId: vendorId ?? undefined,
   };
 }
 

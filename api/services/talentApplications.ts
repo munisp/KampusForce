@@ -1,17 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import {
-  talentApplicationDocuments,
-  talentApplications,
-  talentAssessments,
-  talentCampaigns,
-  talentInterviews,
-  talentOffers,
-  talentOutcomes,
-  users,
-  vendors,
-} from "@db/schema";
+import { talentApplicationDocuments, talentApplications, talentAssessments, talentCampaigns, talentInterviews, talentOffers, talentOutcomes, users } from "@db/schema";
 import { getDb } from "../queries/connection";
 import { storage } from "../lib/storage";
 import {
@@ -28,6 +18,7 @@ import {
 import type { SalesActor } from "./salesAccess";
 import { assessmentResponsesComplete, directParticipantAcceptanceAllowed, signedOfferResponseProblem } from "./talentPolicy";
 import { purgeTalentDocumentAnalysis } from "./talentDocumentIntelligence";
+import { vendorAccess } from "./vendorTeam";
 
 function assertSelectionManager(actor: SalesActor) {
   assertTalentWritable(actor);
@@ -160,7 +151,8 @@ export async function scheduleTalentInterview(input: { actor: SalesActor; applic
   if (assessments.some((assessment) => assessment.state !== "reviewed")) throw new TRPCError({ code: "CONFLICT", message: "All assessments must be independently reviewed before interview scheduling" });
   if (input.actor.role === "vendor" && input.interviewerUserId !== input.actor.userId) throw new TRPCError({ code: "FORBIDDEN", message: "Vendor operators can schedule only themselves as interviewers" });
   const db = getDb();
-  const [interviewer] = await db.select({ user: users, vendor: vendors }).from(users).leftJoin(vendors, eq(vendors.userId, users.id)).where(eq(users.id, input.interviewerUserId)).limit(1);
+  const [interviewerUser] = await db.select().from(users).where(eq(users.id, input.interviewerUserId)).limit(1);
+  const interviewer = interviewerUser ? { user: interviewerUser, vendor: interviewerUser.role === "vendor" ? (await vendorAccess(interviewerUser.id))?.vendor : undefined } : undefined;
   if (!interviewer || !["ops", "admin", "vendor"].includes(interviewer.user.role) || (interviewer.user.role === "vendor" && interviewer.vendor?.id !== campaign.vendorId)) throw new TRPCError({ code: "BAD_REQUEST", message: "Interviewer must be Operations or the campaign vendor" });
   const end = new Date(input.scheduledAt.getTime() + input.durationMinutes * 60_000);
   const existing = await db.select().from(talentInterviews).where(and(eq(talentInterviews.interviewerUserId, input.interviewerUserId), eq(talentInterviews.state, "scheduled")));
