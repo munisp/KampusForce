@@ -2,7 +2,9 @@ import { useState } from "react";
 import { CheckCircle2, Clock3, ImagePlus, Pause, Pencil, Play, Trash2, X } from "lucide-react";
 import { EmptyState, Panel } from "./WorkspaceLayout";
 import { Loading, ErrorState } from "./Loading";
-import { money, productCategories, shortDate, StateBadge } from "@/lib/format";
+import { money, shortDate, StateBadge } from "@/lib/format";
+import { productCategoryLabel } from "@contracts/productCategories";
+import { CategoryPicker } from "./CategoryPicker";
 import { fileToBase64, shrinkPhoto } from "@/lib/files";
 import { trpc } from "@/providers/trpc";
 import { useWorkspace } from "@/providers/workspace";
@@ -132,18 +134,18 @@ function VendorProductCard({ row, onChanged }: { row: CatalogRow; onChanged: () 
       {images.map((url) => <figure key={url}><img src={url} alt={product.name} loading="lazy" /><button className="icon-button" aria-label="Remove this photo" disabled={removeImage.isPending} onClick={() => removeImage.mutate({ token, imageId: Number(url.split("/").pop()) })}><Trash2 size={13} /></button></figure>)}
       {images.length < 6 && <label className="photo-add"><ImagePlus size={18} /><span>{uploading || "Add photo"}</span><input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={Boolean(uploading)} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label>}
     </div>
-    {editing ? <form className="form-stack" onSubmit={(e) => { e.preventDefault(); update.mutate({ token, productId: product.id, name: form.name, description: form.description, category: form.category as "other", priceKobo: Math.round(Number(form.price || 0) * 100), stockQuantity: form.stock === "" ? null : Number(form.stock), landingUrl: form.link || undefined }); }}>
+    {editing ? <form className="form-stack" onSubmit={(e) => { e.preventDefault(); update.mutate({ token, productId: product.id, name: form.name, description: form.description, category: form.category, priceKobo: Math.round(Number(form.price || 0) * 100), stockQuantity: form.stock === "" ? null : Number(form.stock), landingUrl: form.link || undefined }); }}>
       <label>Product name<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} minLength={3} required /></label>
       <label>Description<textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} minLength={10} required /></label>
       <div className="form-row">
-        <label>Category<select value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{Object.entries(productCategories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+        <label htmlFor={`edit-category-${product.id}`}>Category<CategoryPicker id={`edit-category-${product.id}`} value={form.category} onChange={(category) => setForm({ ...form, category })} /></label>
         <label>Price (₦)<input type="number" min={isProductSale ? 1 : 0} step="0.01" value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} required={isProductSale} /></label>
         {isProductSale && <label>In stock<input type="number" min="0" step="1" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} placeholder="Not tracked" /></label>}
       </div>
       <label>Link customers go to {isProductSale && <span className="optional">optional</span>}<input type="url" placeholder="https://" value={form.link} onChange={(e) => setForm({ ...form, link: e.target.value })} required={!isProductSale} /></label>
       <div className="decision-actions"><button type="button" className="button secondary small" onClick={() => setEditing(false)}><X size={13} />Cancel</button><button className="button primary small" disabled={update.isPending}>Save changes</button></div>
     </form> : <div className="vendor-product-body">
-      <header><div><strong>{product.name}</strong><small>{productCategories[product.category] || product.category} · code <span className="mono">{product.vendorRef}</span></small></div><StateBadge state={product.heldReason ? "taken_down" : product.status === "active" ? "on_sale" : product.status} /></header>
+      <header><div><strong>{product.name}</strong><small>{productCategoryLabel(product.category)} · code <span className="mono">{product.vendorRef}</span></small></div><StateBadge state={product.heldReason ? "taken_down" : product.status === "active" ? "on_sale" : product.status} /></header>
       <p>{product.description}</p>
       <dl className="product-terms">
         <div><dt>Price</dt><dd>{product.priceKobo ? money(product.priceKobo) : "—"}</dd></div>

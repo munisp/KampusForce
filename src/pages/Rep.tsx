@@ -7,7 +7,8 @@ import { GettingStarted } from "@/components/product/GettingStarted";
 import { fileToBase64, formatBytes, MAX_DOCUMENT_BYTES, shrinkPhoto } from "@/lib/files";
 import { RepFraudCases } from "@/components/product/RepFraudCases";
 import { useSystemStatus } from "@/components/product/WorkspaceLayout";
-import { money, productCategories, shortDate, StateBadge } from "@/lib/format";
+import { money, shortDate, StateBadge } from "@/lib/format";
+import { productCategoryLabel } from "@contracts/productCategories";
 import { readOfflineSnapshot, writeOfflineSnapshot } from "@/lib/offlineSnapshot";
 import { trpc } from "@/providers/trpc";
 import { useWorkspace } from "@/providers/workspace";
@@ -83,12 +84,14 @@ export function RepCatalog() {
   const [mine, setMine] = useState(false);
   const utils = trpc.useUtils();
   const pick = trpc.rep.pickProduct.useMutation({ onSuccess: () => utils.rep.catalog.invalidate() });
-  const products = useMemo(() => rows.filter(({ product, picked }) => (!mine || picked) && (category === "all" || product.category === category) && `${product.name} ${product.description}`.toLowerCase().includes(search.toLowerCase())), [rows, search, category, mine]);
+  // Only offer categories that products on sale actually use; the full list is 1,800+ long.
+  const categoryOptions = useMemo(() => [...new Set(rows.map(({ product }) => product.category))].map((key) => [key, productCategoryLabel(key)] as const).sort((a, b) => a[1].localeCompare(b[1])), [rows]);
+  const products = useMemo(() => rows.filter(({ product, picked }) => (!mine || picked) && (category === "all" || product.category === category) && `${product.name} ${product.description} ${productCategoryLabel(product.category)}`.toLowerCase().includes(search.toLowerCase())), [rows, search, category, mine]);
   const offline = Boolean(query.error && cached.length);
   const locks = useProductLocks();
   return <RepFrame title="Products you can sell" subtitle="What each product pays and when.">
     {offline && <div className="sandbox-banner"><ShieldCheck size={17} /><p><strong>You're offline.</strong> Showing the last products saved on this device. Connect to the internet to share them.</p></div>}
-    <div className="catalog-tools"><label className="search-field"><Search size={18} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products" /></label><label className="select-field"><Filter size={16} /><select value={category} onChange={(e) => setCategory(e.target.value)}><option value="all">All categories</option>{Object.entries(productCategories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><div className="segmented"><button type="button" className={!mine ? "active" : ""} onClick={() => setMine(false)}>All products</button><button type="button" className={mine ? "active" : ""} onClick={() => setMine(true)}><Star size={14} />My products</button></div><span className="result-count">{products.length} offers</span></div>
+    <div className="catalog-tools"><label className="search-field"><Search size={18} /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search products" /></label><label className="select-field"><Filter size={16} /><select value={category} onChange={(e) => setCategory(e.target.value)}><option value="all">All categories</option>{categoryOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label><div className="segmented"><button type="button" className={!mine ? "active" : ""} onClick={() => setMine(false)}>All products</button><button type="button" className={mine ? "active" : ""} onClick={() => setMine(true)}><Star size={14} />My products</button></div><span className="result-count">{products.length} offers</span></div>
     {pick.error && <p className="form-error" role="alert">{pick.error.message}</p>}
     {query.isLoading ? <Loading label="Loading products…" /> : query.error && !cached.length ? <ErrorState message={query.error.message} retry={query.refetch} /> : products.length ? <div className="product-grid">{products.map(({ product, rule, vendorName, vendorQualityScore, images, picked, soldOut }) => {
       const isProductSale = rule.triggerEvent === "sale";
@@ -97,7 +100,7 @@ export function RepCatalog() {
       const shareOnPrice = isProductSale && rule.basis === "pct" && product.priceKobo ? Math.round(product.priceKobo * (rule.pctBps || 0) / 10_000) : 0;
       return <article className="product-card" key={product.id}>
       {images?.[0] && <img className="product-card-photo" src={images[0]} alt={product.name} loading="lazy" />}
-      <div className="product-card-top"><span className="category-tag">{productCategories[product.category] || product.category}</span>{!offline && <button type="button" className={`pick-toggle ${picked ? "picked" : ""}`} aria-pressed={picked} disabled={pick.isPending} onClick={() => pick.mutate({ token, productId: product.id, picked: !picked })}>{picked ? <><Check size={13} />In my products</> : <><Plus size={13} />Add to my products</>}</button>}</div>
+      <div className="product-card-top"><span className="category-tag">{productCategoryLabel(product.category)}</span>{!offline && <button type="button" className={`pick-toggle ${picked ? "picked" : ""}`} aria-pressed={picked} disabled={pick.isPending} onClick={() => pick.mutate({ token, productId: product.id, picked: !picked })}>{picked ? <><Check size={13} />In my products</> : <><Plus size={13} />Add to my products</>}</button>}</div>
       <p className="vendor-name">{vendorName} · Quality {vendorQualityScore}/100</p><h2>{product.name}</h2><p>{product.description}</p>
       <div className="commission-display"><small>You earn</small><strong>{share}</strong><span>{isProductSale ? (rule.basis === "flat" ? "per unit sold" : `of each sale${shareOnPrice ? ` (${money(shareOnPrice - Math.round(shareOnPrice * 0.2))} per unit)` : ""}`) : rule.basis === "flat" ? `of ${money(rule.flatAmountKobo || 0)} funded commission` : "of eligible transaction value"}</span></div>
       <dl className="product-terms">

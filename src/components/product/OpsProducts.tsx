@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { Ban, Check, Search, Undo2 } from "lucide-react";
 import { EmptyState, Panel } from "./WorkspaceLayout";
 import { ErrorState, Loading } from "./Loading";
-import { money, productCategories, shortDate } from "@/lib/format";
+import { money, shortDate } from "@/lib/format";
+import { productCategoryLabel } from "@contracts/productCategories";
 import { trpc } from "@/providers/trpc";
 import { useWorkspace } from "@/providers/workspace";
 
@@ -41,7 +42,7 @@ export function OpsProducts() {
     {rows.length ? <div className="table-wrap"><table><thead><tr><th>Product</th><th>Status</th><th>Vendor</th><th>Price</th><th></th></tr></thead><tbody>{rows.map(({ product, vendorName, images }) => {
       const st = statusOf(product);
       return <tr key={product.id}>
-        <td><div className="ops-product-cell">{images[0] ? <img src={images[0]} alt="" loading="lazy" /> : <span className="ops-product-thumb" aria-hidden="true" />}<div><strong>{product.name}</strong><small className="table-sub">{productCategories[product.category] || product.category}</small></div></div></td>
+        <td><div className="ops-product-cell">{images[0] ? <img src={images[0]} alt="" loading="lazy" /> : <span className="ops-product-thumb" aria-hidden="true" />}<div><strong>{product.name}</strong><small className="table-sub">{productCategoryLabel(product.category)}</small></div></div></td>
         <td><span className={`new-rep-badge ${st.cls}`}>{st.label}</span>{product.heldReason && <small className="table-sub">{product.heldReason}{product.heldAt ? ` · ${shortDate(product.heldAt)}` : ""}</small>}</td>
         <td>{vendorName}</td>
         <td>{product.priceKobo ? money(product.priceKobo) : "—"}</td>

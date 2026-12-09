@@ -28,7 +28,7 @@ export const fraudCaseStateEnum = pgEnum("fraud_case_state", ["open", "released"
 export const fraudHoldStateEnum = pgEnum("fraud_hold_state", ["active", "released", "upheld"]);
 export const fraudConductActionEnum = pgEnum("fraud_conduct_action", ["none", "strike", "suspension"]);
 export const vendorStatusEnum = pgEnum("vendor_status", ["pending", "active", "paused"]);
-export const productCategoryEnum = pgEnum("product_category", ["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]);
+// Product categories are checked against contracts/productCategories.ts (no database enum, the list is long and grows).
 export const productStatusEnum = pgEnum("product_status", ["draft", "active", "paused"]);
 export const commissionBasisEnum = pgEnum("commission_basis", ["flat", "pct"]);
 export const commissionTriggerEnum = pgEnum("commission_trigger", ["signup", "kyc_complete", "funded", "first_transaction", "renewal", "sale"]);
@@ -165,7 +165,7 @@ export const products = pgTable("products", {
   vendorId: integer("vendor_id").notNull().references(() => vendors.id),
   vendorRef: varchar("vendor_ref", { length: 100 }).notNull().unique(),
   name: varchar("name", { length: 180 }).notNull(),
-  category: productCategoryEnum("category").notNull(),
+  category: varchar("category", { length: 80 }).notNull(),
   description: text("description").notNull(),
   priceKobo: bigint("price_kobo", { mode: "number" }).notNull().default(0),
   landingUrl: varchar("landing_url", { length: 500 }).notNull(),

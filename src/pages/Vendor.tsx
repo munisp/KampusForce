@@ -3,6 +3,8 @@ import { AlertTriangle, ArrowRight, CheckCircle2, CircleDollarSign, Clock3, Copy
 import { EmptyState, Metric, Panel, useSystemStatus, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
 import { ErrorState, Loading } from "@/components/product/Loading";
 import { GettingStarted } from "@/components/product/GettingStarted";
+import { CategoryPicker } from "@/components/product/CategoryPicker";
+import { DEFAULT_PRODUCT_CATEGORY } from "@contracts/productCategories";
 import { VendorDeals, VendorProducts, VendorRecordedSales, VendorWalletHistory } from "@/components/product/VendorSales";
 import { money, shortDate, StateBadge } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
@@ -67,8 +69,8 @@ export default function Vendor() {
   const funding = trpc.vendor.startEscrowFunding.useMutation({ onSuccess: (data) => window.location.assign(data.checkoutUrl) });
   const confirmFunding = trpc.vendor.confirmEscrowFunding.useMutation({ onSuccess: refresh });
   const listing = useRef(false);
-  const addProduct = trpc.vendor.addProduct.useMutation({ onSettled: () => { listing.current = false; }, onSuccess: () => { setNewProduct({ name: "", description: "", price: "", link: "", category: "other", basis: "flat", commission: "", trigger: "sale", stock: "", refundDays: "14" }); refresh(); } });
-  const [newProduct, setNewProduct] = useState({ name: "", description: "", price: "", link: "", category: "other" as "fintech" | "airtime_data" | "devices" | "edtech" | "micro_insurance" | "other", basis: "flat" as "flat" | "pct", commission: "", trigger: "sale" as "signup" | "kyc_complete" | "funded" | "first_transaction" | "renewal" | "sale", stock: "", refundDays: "14" });
+  const addProduct = trpc.vendor.addProduct.useMutation({ onSettled: () => { listing.current = false; }, onSuccess: () => { setNewProduct({ name: "", description: "", price: "", link: "", category: DEFAULT_PRODUCT_CATEGORY, basis: "flat", commission: "", trigger: "sale", stock: "", refundDays: "14" }); refresh(); } });
+  const [newProduct, setNewProduct] = useState({ name: "", description: "", price: "", link: "", category: DEFAULT_PRODUCT_CATEGORY as string, basis: "flat" as "flat" | "pct", commission: "", trigger: "sale" as "signup" | "kyc_complete" | "funded" | "first_transaction" | "renewal" | "sale", stock: "", refundDays: "14" });
   const newIsSale = newProduct.trigger === "sale";
   // Back from Flutterwave checkout: Flutterwave is asked whether it was paid, and the address loses the reference.
   const fundingChecked = useRef(false);
@@ -118,7 +120,7 @@ export default function Vendor() {
       <Panel title="Add a product" action={<span className="result-count">Reps can share it as soon as it is listed</span>}>{data.vendor.status !== "active" ? <p>You can list products once your business is approved.</p> : <form className="form-stack" onSubmit={(e) => { e.preventDefault(); if (listing.current) return; listing.current = true; const minor = Math.round(Number(newProduct.commission) * 100); addProduct.mutate({ token, name: newProduct.name, description: newProduct.description, category: newProduct.category, priceKobo: Math.round(Number(newProduct.price || 0) * 100), landingUrl: newProduct.link || undefined, basis: newProduct.basis, triggerEvent: newProduct.trigger, ...(newIsSale ? { stockQuantity: newProduct.stock === "" ? undefined : Number(newProduct.stock), refundDays: Number(newProduct.refundDays || 14) } : {}), ...(newProduct.basis === "flat" ? { flatAmountKobo: minor } : { pctBps: Math.round(Number(newProduct.commission) * 100) }) }); }}>
         <label>Product name<input id="product-name" value={newProduct.name} onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })} required /></label>
         <label>What a rep should say about it<textarea id="product-description" value={newProduct.description} onChange={(e) => setNewProduct({ ...newProduct, description: e.target.value })} minLength={10} required /></label>
-        <label>Category<select id="product-category" value={newProduct.category} onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value as typeof newProduct.category })}><option value="fintech">Fintech</option><option value="airtime_data">Airtime and data</option><option value="devices">Devices</option><option value="edtech">Edtech</option><option value="micro_insurance">Micro-insurance</option><option value="other">Other products</option></select></label>
+        <label htmlFor="product-category">Category<CategoryPicker id="product-category" value={newProduct.category} onChange={(category) => setNewProduct({ ...newProduct, category })} /></label>
         <label>{newIsSale ? "Price per unit (₦)" : "Price (₦)"}<input id="product-price" type="number" min={newIsSale ? 1 : 0} step="0.01" required={newIsSale} value={newProduct.price} onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })} /></label>
         <label>Link customers go to {newIsSale && <span className="optional">optional</span>}<input id="product-link" type="url" placeholder="https://" value={newProduct.link} onChange={(e) => setNewProduct({ ...newProduct, link: e.target.value })} required={!newIsSale} /></label>
         <label>Commission paid as<select id="product-basis" value={newProduct.basis} onChange={(e) => setNewProduct({ ...newProduct, basis: e.target.value as "flat" | "pct" })}><option value="flat">{newIsSale ? "A flat amount per unit (₦)" : "A flat amount (₦)"}</option><option value="pct">{newIsSale ? "A percentage of the sale (%)" : "A percentage of the amount (%)"}</option></select></label>

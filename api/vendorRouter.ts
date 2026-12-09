@@ -1,6 +1,9 @@
 import { confirmEscrowFunding, fundingConfigured, startEscrowFunding, vendorFundingEmail } from "./services/escrowFunding";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
+import { isProductCategory } from "../contracts/productCategories";
+
+const productCategorySchema = z.string().trim().max(80).refine(isProductCategory, "Choose a category from the list.");
 import { TRPCError } from "@trpc/server";
 import {
   attributionRecords,
@@ -64,7 +67,7 @@ export const vendorRouter = createRouter({
   updateProduct: authedQuery.input(z.object({
     productId: z.number().int().positive(),
     name: z.string().trim().min(3).max(180),
-    category: z.enum(["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]),
+    category: productCategorySchema,
     description: z.string().trim().min(10).max(1000),
     priceKobo: z.number().int().min(0).max(100000000000),
     landingUrl: z.string().trim().max(500).refine((u) => !u || u.startsWith("https://"), "The product link must start with https://").optional(),
@@ -172,7 +175,7 @@ export const vendorRouter = createRouter({
   }),
   addProduct: authedQuery.input(z.object({
     name: z.string().trim().min(3).max(180),
-    category: z.enum(["fintech", "airtime_data", "devices", "edtech", "micro_insurance", "other"]),
+    category: productCategorySchema,
     description: z.string().trim().min(10).max(1000),
     priceKobo: z.number().int().min(0).max(100000000000),
     landingUrl: z.string().trim().max(500).refine((u) => !u || u.startsWith("https://"), "The product link must start with https://").optional(),
