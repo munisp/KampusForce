@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AlertTriangle, Check, Clock3, GraduationCap, ShieldCheck } from "lucide-react";
 import { EmptyState, Panel } from "./WorkspaceLayout";
 import { ErrorState, Loading } from "./Loading";
@@ -16,13 +16,14 @@ export function EnrollmentPanel() {
   const { token } = useWorkspace();
   const utils = trpc.useUtils();
   const overview = trpc.assurance.overview.useQuery({ token });
-  const [providerName, setProviderName] = useState("");
+  // null until the rep picks a school; until then their own campus is used.
+  const [chosenSchool, setProviderName] = useState<string | null>(null);
   // Schools are KampusForce's campuses; the rep's own campus is chosen to start with.
   const campusList = trpc.registration.options.useQuery(undefined, { staleTime: 3_600_000 });
   const me = trpc.rep.me.useQuery({ token });
   const ownCampus = me.data?.campus?.name;
   const schools = [...new Set([...(ownCampus ? [ownCampus] : []), ...(campusList.data?.campuses.map((c) => c.name) || [])])].sort((a, b) => a.localeCompare(b, "en-NG"));
-  useEffect(() => { if (!providerName && ownCampus) setProviderName(ownCampus); }, [ownCampus]); // eslint-disable-line react-hooks/exhaustive-deps
+  const providerName = chosenSchool ?? ownCampus ?? "";
   const [proof, setProof] = useState<File | null>(null);
   const [renewing, setRenewing] = useState(false);
   const [proofError, setProofError] = useState("");

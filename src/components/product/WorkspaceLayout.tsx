@@ -1,11 +1,11 @@
 import { Bell, CheckCheck, CircleDollarSign, HandCoins, ClipboardCheck, LayoutDashboard, LifeBuoy, LogOut, Network, PackageOpen, QrCode, Settings2, ShieldCheck, Store, UserCheck, UsersRound, Workflow, X } from "lucide-react";
 import { NavLink, useNavigate } from "react-router";
 import { useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Brand } from "./Brand";
 import { endProviderSession } from "@/lib/oidc";
 import { useWorkspace } from "@/providers/workspace";
 import { trpc } from "@/providers/trpc";
+import { useSystemStatus } from "./useSystemStatus";
 
 const navByRole = {
   // In the order a rep works: find a product, sell it, get paid. The phone menu shows the first five.
@@ -26,21 +26,6 @@ const navByRole = {
   finance: [{ to: "/ops", label: "Operations", icon: ShieldCheck }, { to: "/identity", label: "ID checks", icon: UserCheck }, { to: "/sales", label: "Sales tools", icon: Workflow }, { to: "/architecture", label: "Reports", icon: Network }],
   admin: [{ to: "/ops", label: "Operations", icon: ShieldCheck }, { to: "/identity", label: "ID checks", icon: UserCheck }, { to: "/sales", label: "Sales tools", icon: Workflow }, { to: "/architecture", label: "Reports", icon: Network }],
 };
-
-type SystemStatus = { status?: string; mode?: string; paymentsTest?: boolean; checks?: { database?: string; worker?: string } };
-
-export function useSystemStatus() {
-  const query = useQuery({
-    queryKey: ["system-status"],
-    queryFn: async () => (await (await fetch("/api/health/ready")).json()) as SystemStatus,
-    refetchInterval: 60_000,
-    retry: false,
-  });
-  const data = query.data;
-  const unreachable = query.isError || (!query.isLoading && !data?.status);
-  const headline = query.isLoading ? "Checking…" : unreachable ? "Can't check the system" : data?.status === "ready" ? "All systems working" : data?.checks?.database === "down" ? "System problem" : "Some updates are delayed";
-  return { headline, healthy: data?.status === "ready", checking: query.isLoading, testMode: data?.mode === "sandbox", live: data?.mode === "live", paymentsTest: Boolean(data?.paymentsTest) };
-}
 
 function NotificationCenter() {
   const { token } = useWorkspace();

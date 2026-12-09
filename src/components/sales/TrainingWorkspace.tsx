@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Award, BookOpenCheck, CheckCircle2, Clock3, Lock, Play, Settings2 } from "lucide-react";
 import { EmptyState, Metric, Panel } from "@/components/product/WorkspaceLayout";
 import { ErrorState, Loading } from "@/components/product/Loading";
@@ -34,17 +34,14 @@ function TrainingLessons() {
   const data = query.data;
   const stateOf = (moduleId: number) => data?.progress.find((row) => row.moduleId === moduleId)?.state || "assigned";
 
-  // Open the first lesson the person hasn't passed, rather than always the first one.
-  useEffect(() => {
-    if (!data || selectedId) return;
-    const next = data.modules.find((module) => module.mustPass && stateOf(module.id) !== "completed") || data.modules.find((module) => stateOf(module.id) !== "completed") || data.modules[0];
-    if (next) setSelectedId(next.id);
-  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Until a lesson is chosen, open the first one the person hasn't passed, rather than always the first one.
+  const firstUnpassed = data ? (data.modules.find((module) => module.mustPass && stateOf(module.id) !== "completed") || data.modules.find((module) => stateOf(module.id) !== "completed") || data.modules[0]) : undefined;
+  const openId = selectedId || firstUnpassed?.id || 0;
 
   if (query.isLoading) return <Loading label="Loading training…" />;
   if (query.error) return <ErrorState message={query.error.message} retry={query.refetch} />;
   const d = data!;
-  const selected = d.modules.find((module) => module.id === selectedId) || d.modules[0];
+  const selected = d.modules.find((module) => module.id === openId) || d.modules[0];
   const progress = selected ? d.progress.find((row) => row.moduleId === selected.id) : undefined;
   const started = Boolean(progress && progress.state !== "assigned");
   const choose = (moduleId: number) => { setSelectedId(moduleId); setAnswers({}); submit.reset(); start.reset(); };

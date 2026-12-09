@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { auditLogs, campuses, campusInterest, escrowWallets, reps, users, vendors, vendorWebhookCredentials } from "@db/schema";
+import { auditLogs, campuses, campusInterest, escrowWallets, reps, users, vendorMembers, vendors, vendorWebhookCredentials } from "@db/schema";
 import { createRouter, publicQuery } from "./middleware";
 import { getDb } from "./queries/connection";
 import { ensureIdentityCase } from "./services/identity";
@@ -68,6 +68,7 @@ export const registrationRouter = createRouter({
             userId: user.id, companyName: input.companyName, cacNumber: input.cacNumber, contactEmail: input.email,
             webhookKey: `vk_${randomBytes(16).toString("hex")}`, webhookSecret: secret, status: "pending",
           }).returning();
+          await tx.insert(vendorMembers).values({ vendorId: vendor.id, userId: user.id, role: "owner" });
           await tx.insert(vendorWebhookCredentials).values({ vendorId: vendor.id, keyVersion: 1, secret, state: "active" });
           await tx.insert(escrowWallets).values({ vendorId: vendor.id, balanceKobo: 0 });
           await ensureIdentityCase({ caseType: "vendor_kyb", subjectType: "vendor", subjectId: vendor.id, requestedByUserId: user.id, triggerEvent: "vendor.activation_requested" }, tx);

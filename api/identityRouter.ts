@@ -1,7 +1,7 @@
 import { eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { TRPCError } from "@trpc/server";
-import { auditLogs, identityCases, reps, users, vendors } from "@db/schema";
+import { auditLogs, identityCases, reps, users } from "@db/schema";
 import { createRouter } from "./middleware";
 import { authedQuery, requireRole } from "./services/auth";
 import { getDb } from "./queries/connection";
@@ -21,13 +21,14 @@ import { processSyntheticIdentityCase } from "./services/identityFixtures";
 import { purgeCaseDocuments, uploadCaseDocument, viewIdentityDocument } from "./services/identityDocuments";
 import { notifyUser } from "./services/notifications";
 import { GOVERNMENT_ID_TYPES } from "./services/identityDocuments";
+import { vendorAccess } from "./services/vendorTeam";
 
 const evidenceKind = z.enum(["document_ocr", "document_structure", "vlm_extraction", "registry_kyb", "bank_name_match", "liveness", "deepfake", "face_match", "capture_integrity", "reviewer_attestation"]);
 
 async function openScopedCase(actor: typeof users.$inferSelect, caseType: "representative_kyc" | "campus_lead_kyc" | "vendor_kyb" | "operations_kyc") {
   if (caseType === "vendor_kyb") {
     requireRole(actor, ["vendor"]);
-    const [vendor] = await getDb().select().from(vendors).where(eq(vendors.userId, actor.id)).limit(1);
+    const vendor = (await vendorAccess(actor.id))?.vendor;
     if (!vendor) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
     return ensureIdentityCase({ caseType, subjectType: "vendor", subjectId: vendor.id, requestedByUserId: actor.id, vendorId: vendor.id, triggerEvent: "vendor.activation_requested" });
   }
@@ -134,7 +135,7 @@ export const identityRouter = createRouter({
 
   customerHandoff: authedQuery.mutation(async ({ ctx }) => {
     requireRole(ctx.user, ["vendor"]);
-    const [vendor] = await getDb().select().from(vendors).where(eq(vendors.userId, ctx.user.id)).limit(1);
+    const vendor = (await vendorAccess(ctx.user.id))?.vendor;
     if (!vendor) throw new TRPCError({ code: "NOT_FOUND", message: "Vendor profile not found" });
     await getDb().insert(auditLogs).values({
       actorUserId: ctx.user.id,

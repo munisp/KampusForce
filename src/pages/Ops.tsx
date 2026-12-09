@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, Building2, Check, CheckCircle2, ClipboardCheck, Clock3, FastForward, Gavel, LifeBuoy, LockKeyhole, Play, ReceiptText, ShieldCheck, UsersRound, Workflow, X, Package } from "lucide-react";
-import { EmptyState, Metric, Panel, useSystemStatus, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
+import { EmptyState, Metric, Panel, WorkspaceLayout } from "@/components/product/WorkspaceLayout";
+import { useSystemStatus } from "@/components/product/useSystemStatus";
 import { ErrorState, Loading } from "@/components/product/Loading";
 import { money, shortDate, StateBadge, activityLabel } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
@@ -10,7 +11,8 @@ import { FraudDesk } from "@/components/product/FraudDesk";
 import { LaunchDesk } from "@/components/product/LaunchDesk";
 import { RolloutEvidenceDesk } from "@/components/product/RolloutEvidenceDesk";
 import { AssuranceDesk } from "@/components/product/AssuranceDesk";
-import { SalesToVerify, useNewRepCounts } from "@/components/product/NewRepsDesk";
+import { SalesToVerify } from "@/components/product/NewRepsDesk";
+import { useNewRepCounts } from "@/components/product/useNewRepCounts";
 import { OpsProducts } from "@/components/product/OpsProducts";
 import { Link } from "react-router";
 

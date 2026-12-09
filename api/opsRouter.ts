@@ -71,6 +71,7 @@ import {
 } from "./services/rolloutReadiness";
 import { approveRecordedSale, rejectRecordedSale, salesToVerify } from "./services/recordedSales";
 import { holdProduct, productsForOperations, releaseProductHold } from "./services/productCatalog";
+import { notifyVendorTeam } from "./services/vendorTeam";
 
 export const opsRouter = createRouter({
   overview: authedQuery.query(async ({ ctx }) => {
@@ -509,16 +510,14 @@ export const opsRouter = createRouter({
     const result = await resolveDealDispute({ ...input, actorUserId: ctx.user.id });
     if (result.reversed && "dealRepId" in result && result.dealRepId && result.dealVendorId) {
       const [rep] = await getDb().select({ userId: reps.userId }).from(reps).where(eq(reps.id, result.dealRepId)).limit(1);
-      const [vendor] = await getDb().select({ userId: vendors.userId }).from(vendors).where(eq(vendors.id, result.dealVendorId)).limit(1);
       if (rep) await notifyUser({ userId: rep.userId, type: "commission_reversed", title: "A sale's commission was taken back", body: `Operations agreed with the vendor: ${input.decision}`, href: "/rep/earnings", entityType: "deal", entityId: result.disputeId });
-      if (vendor?.userId) await notifyUser({ userId: vendor.userId, type: "commission_reversed_vendor", title: "Commission returned to your wallet", body: `Operations agreed with your dispute, and the commission went back to your wallet.`, href: "/vendor", entityType: "deal", entityId: result.disputeId });
+      await notifyVendorTeam(result.dealVendorId, { type: "commission_reversed_vendor", title: "Commission returned to your wallet", body: `Operations agreed with your dispute, and the commission went back to your wallet.`, href: "/vendor", entityType: "deal", entityId: result.disputeId });
     }
     if (result.state === "resolved" && result.correctionKobo) {
       const amount = `₦${(result.correctionKobo / 100).toLocaleString("en-NG")}`;
       const [rep] = await getDb().select({ userId: reps.userId }).from(reps).where(eq(reps.id, result.dealRepId)).limit(1);
-      const [vendor] = await getDb().select({ userId: vendors.userId }).from(vendors).where(eq(vendors.id, result.dealVendorId)).limit(1);
       if (rep) await notifyUser({ userId: rep.userId, type: "commission_corrected", title: "Your commission was corrected", body: `${amount} extra goes out with your next payout.`, href: "/rep/earnings", entityType: "deal", entityId: result.disputeId });
-      if (vendor?.userId) await notifyUser({ userId: vendor.userId, type: "commission_corrected", title: "A commission was corrected", body: `Operations took ${amount} from your wallet to correct a rep's commission.`, href: "/vendor", entityType: "deal", entityId: result.disputeId });
+      if (result.dealVendorId) await notifyVendorTeam(result.dealVendorId, { type: "commission_corrected", title: "A commission was corrected", body: `Operations took ${amount} from your wallet to correct a rep's commission.`, href: "/vendor", entityType: "deal", entityId: result.disputeId });
     }
     return result;
   }),

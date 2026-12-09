@@ -20,6 +20,8 @@ import {
 
 export const campusStatusEnum = pgEnum("campus_status", ["planned", "launching", "live", "paused"]);
 export const userRoleEnum = pgEnum("user_role", ["rep", "vendor", "ops", "finance", "admin"]);
+// Owner: everything, including funding and the team. Admin: products, sales and support; no money movement.
+export const vendorMemberRoleEnum = pgEnum("vendor_member_role", ["owner", "admin"]);
 export const kycStateEnum = pgEnum("kyc_state", ["unverified", "pending", "verified", "rejected"]);
 export const repTierEnum = pgEnum("rep_tier", ["starter", "bronze", "silver", "gold", "campus_lead"]);
 export const repStatusEnum = pgEnum("rep_status", ["pending", "active", "held", "suspended"]);
@@ -148,6 +150,17 @@ export const vendors = pgTable("vendors", {
   qualityScore: integer("quality_score").notNull().default(100),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// Everyone who can work in a vendor's workspace. vendors.user_id stays the owner who registered the business.
+// A login belongs to at most one vendor.
+export const vendorMembers = pgTable("vendor_members", {
+  id: serial("id").primaryKey(),
+  vendorId: integer("vendor_id").notNull().references(() => vendors.id),
+  userId: integer("user_id").notNull().references(() => users.id),
+  role: vendorMemberRoleEnum("role").notNull().default("admin"),
+  invitedByUserId: integer("invited_by_user_id").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [uniqueIndex("vendor_members_user_unique").on(t.userId), index("vendor_members_vendor_idx").on(t.vendorId)]);
 
 export const vendorWebhookCredentials = pgTable("vendor_webhook_credentials", {
   id: serial("id").primaryKey(),

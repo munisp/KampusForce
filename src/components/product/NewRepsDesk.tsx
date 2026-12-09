@@ -14,15 +14,6 @@ import { LoadMore } from "./LoadMore";
 
 const MIN_REASON = 10;
 
-export function useNewRepCounts() {
-  const { token, user } = useWorkspace();
-  const staff = ["ops", "admin", "finance"].includes(user.role);
-  const assurance = trpc.assurance.overview.useQuery({ token }, { enabled: staff });
-  const reps = trpc.ops.repsToActivate.useQuery({ token }, { enabled: staff });
-  const enrolments = assurance.data?.scope === "operations" ? assurance.data.enrollments.filter((row) => row.attestation.state === "submitted").length : 0;
-  return { enrolments, toActivate: reps.data?.filter((r) => r.ready).length ?? 0 };
-}
-
 export function EnrolmentProofs({ onDecided }: { onDecided: (message: string) => void }) {
   const { token, user } = useWorkspace();
   const canDecide = ["ops", "admin"].includes(user.role);

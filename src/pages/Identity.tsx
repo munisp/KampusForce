@@ -8,7 +8,8 @@ import { useWorkspace } from "@/providers/workspace";
 import { EnrollmentPanel } from "@/components/product/EnrollmentPanel";
 import { DocumentPreview, DocumentUploads } from "@/components/product/IdentityDocuments";
 import { idTypeLabel } from "@/lib/files";
-import { EnrolmentProofs, RepsToActivate, useNewRepCounts } from "@/components/product/NewRepsDesk";
+import { EnrolmentProofs, RepsToActivate } from "@/components/product/NewRepsDesk";
+import { useNewRepCounts } from "@/components/product/useNewRepCounts";
 
 // What has to be in place before ID checks can run automatically, in plain words.
 const READINESS: Record<string, [string, string]> = {

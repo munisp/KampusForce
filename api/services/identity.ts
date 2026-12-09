@@ -35,6 +35,7 @@ import {
   validateIdentityEvidenceMetadata,
 } from "./identityPolicy";
 import { assertLiveBiometricEvaluationCoverage } from "./biometricAssurance";
+import { vendorAccess } from "./vendorTeam";
 
 export type IdentityDatabase = ReturnType<typeof getDb>;
 export type IdentityTransaction = Parameters<Parameters<IdentityDatabase["transaction"]>[0]>[0];
@@ -372,7 +373,7 @@ export async function getIdentityWorkspace(actor: typeof users.$inferSelect) {
     // The 100 most recently active checks, so one decided today is never cut off for being registered long ago.
     cases = await db.select().from(identityCases).orderBy(desc(identityCases.updatedAt)).limit(100);
   } else if (actor.role === "vendor") {
-    const [vendor] = await db.select().from(vendors).where(eq(vendors.userId, actor.id)).limit(1);
+    const vendor = (await vendorAccess(actor.id))?.vendor;
     cases = vendor ? await db.select().from(identityCases).where(and(eq(identityCases.subjectType, "vendor"), eq(identityCases.subjectId, vendor.id))).orderBy(desc(identityCases.createdAt)).limit(30) : [];
   } else {
     cases = await db.select().from(identityCases).where(and(eq(identityCases.subjectType, "user"), eq(identityCases.subjectId, actor.id))).orderBy(desc(identityCases.createdAt)).limit(30);

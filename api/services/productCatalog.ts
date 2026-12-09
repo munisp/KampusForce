@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { auditLogs, productImages, products, repProducts, vendors } from "@db/schema";
+import { notifyVendorTeam } from "./vendorTeam";
 import { getDb } from "../queries/connection";
 import { deleteObject, getObject, putObject } from "../lib/objectStore";
-import { notifyUser } from "./notifications";
 
 // Vendors manage what they list: details, price, stock, photos, and whether it's on sale. Reps pick the products
 // they want to sell. Photos are kept in the private object store and served through /api/product-images/:id.
@@ -136,8 +136,7 @@ export async function holdProduct(input: { actorUserId: number; productId: numbe
   if (product.heldReason) throw new TRPCError({ code: "CONFLICT", message: "This product is already taken down." });
   await getDb().update(products).set({ status: "paused", heldReason: input.reason, heldAt: new Date(), heldByUserId: input.actorUserId, updatedAt: new Date() }).where(eq(products.id, product.id));
   await getDb().insert(auditLogs).values({ actorUserId: input.actorUserId, action: "operations.product_held", entityType: "product", entityId: String(product.id), metadataJson: { reason: input.reason, previousStatus: product.status } });
-  const [vendor] = await getDb().select({ userId: vendors.userId }).from(vendors).where(eq(vendors.id, product.vendorId)).limit(1);
-  if (vendor?.userId) await notifyUser({ userId: vendor.userId, type: "product_held", title: `KampusForce took down ${product.name}`, body: `Reps can't see or sell it for now. Reason: ${input.reason}`, href: "/vendor", entityType: "product", entityId: product.id });
+  await notifyVendorTeam(product.vendorId, { type: "product_held", title: `KampusForce took down ${product.name}`, body: `Reps can't see or sell it for now. Reason: ${input.reason}`, href: "/vendor", entityType: "product", entityId: product.id });
   return { productId: product.id, held: true };
 }
 
@@ -148,7 +147,6 @@ export async function releaseProductHold(input: { actorUserId: number; productId
   if (!product.heldReason) throw new TRPCError({ code: "CONFLICT", message: "This product isn't taken down." });
   await getDb().update(products).set({ heldReason: null, heldAt: null, heldByUserId: null, updatedAt: new Date() }).where(eq(products.id, product.id));
   await getDb().insert(auditLogs).values({ actorUserId: input.actorUserId, action: "operations.product_hold_released", entityType: "product", entityId: String(product.id), metadataJson: { note: input.note, heldReason: product.heldReason } });
-  const [vendor] = await getDb().select({ userId: vendors.userId }).from(vendors).where(eq(vendors.id, product.vendorId)).limit(1);
-  if (vendor?.userId) await notifyUser({ userId: vendor.userId, type: "product_hold_released", title: `${product.name} can go back on sale`, body: `KampusForce lifted its hold. Put it back on sale from Products when you're ready. ${input.note}`, href: "/vendor", entityType: "product", entityId: product.id });
+  await notifyVendorTeam(product.vendorId, { type: "product_hold_released", title: `${product.name} can go back on sale`, body: `KampusForce lifted its hold. Put it back on sale from Products when you're ready. ${input.note}`, href: "/vendor", entityType: "product", entityId: product.id });
   return { productId: product.id, held: false };
 }

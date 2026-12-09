@@ -7,7 +7,7 @@ import { GettingStarted } from "@/components/product/GettingStarted";
 import { LoadMore } from "@/components/product/LoadMore";
 import { fileToBase64, formatBytes, MAX_DOCUMENT_BYTES, shrinkPhoto } from "@/lib/files";
 import { RepFraudCases } from "@/components/product/RepFraudCases";
-import { useSystemStatus } from "@/components/product/WorkspaceLayout";
+import { useSystemStatus } from "@/components/product/useSystemStatus";
 import { money, shortDate, StateBadge } from "@/lib/format";
 import { productCategoryLabel } from "@contracts/productCategories";
 import { milestoneLabel } from "@contracts/milestones";
