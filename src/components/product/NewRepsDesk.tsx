@@ -7,6 +7,7 @@ import { money, shortDate } from "@/lib/format";
 import { trpc } from "@/providers/trpc";
 import { useWorkspace } from "@/providers/workspace";
 import { milestoneLabel } from "@contracts/milestones";
+import { LoadMore } from "./LoadMore";
 
 // The two steps after a new campus rep's ID check, on the ID checks page so a new rep is reviewed in one place:
 // confirm their proof of enrolment, then activate them.
@@ -110,7 +111,8 @@ export function SalesToVerify({ onDecided }: { onDecided?: (message: string) => 
   const { token, user } = useWorkspace();
   const canDecide = ["ops", "admin"].includes(user.role);
   const utils = trpc.useUtils();
-  const list = trpc.ops.salesToVerify.useQuery({ token });
+  // Oldest first, a page at a time, so the sale that has waited longest is always at the top.
+  const list = trpc.ops.salesToVerify.useInfiniteQuery({ token, limit: 25 }, { getNextPageParam: (last) => last.nextCursor ?? undefined });
   const [reasons, setReasons] = useState<Record<number, string>>({});
   const [amounts, setAmounts] = useState<Record<number, string>>({});
   const [notice, setNotice] = useState("");
@@ -124,8 +126,9 @@ export function SalesToVerify({ onDecided }: { onDecided?: (message: string) => 
   });
   if (list.isLoading) return <Loading />;
   if (list.error) return <ErrorState message={list.error.message} retry={list.refetch} />;
-  const rows = list.data || [];
-  return <Panel title="Sales to verify" action={<span className="result-count">{rows.length} waiting</span>}>
+  const rows = (list.data?.pages || []).flatMap((page) => page.items);
+  const total = list.data?.pages[0]?.total ?? 0;
+  return <Panel title="Sales to verify" action={<span className="result-count">{total} waiting · oldest first</span>}>
     <p className="panel-note">Campus reps recorded these sales, and the vendor hasn't reported them yet. If the vendor reports one, it's verified automatically and leaves this list. Approve only when the proof shows the customer did what the product pays for. Approving charges the vendor's wallet, and the vendor can dispute it.</p>
     {notice && <p className="success-message" role="status"><Check size={16} />{notice}</p>}
     {verify.error && <p className="form-error" role="alert">{verify.error.message}</p>}
@@ -167,5 +170,6 @@ export function SalesToVerify({ onDecided }: { onDecided?: (message: string) => 
         </div>}
       </article>;
     })}</div> : <EmptyState title="No sales waiting" detail="Sales reps record appear here until the vendor reports them or you decide." />}
+    <LoadMore shown={rows.length} total={total} hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} noun="waiting" />
   </Panel>;
 }

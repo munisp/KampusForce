@@ -57,10 +57,10 @@ const ruleInput = z.object({
 
 export const vendorRouter = createRouter({
   // Every sale reps recorded for this vendor, from the moment it's recorded: waiting, verified or rejected.
-  recordedSales: authedQuery.query(async ({ ctx }) => {
+  recordedSales: authedQuery.input(z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.number().int().positive().nullish() })).query(async ({ ctx, input }) => {
     requireRole(ctx.user, ["vendor"]);
     const vendor = await currentVendor(ctx.user.id);
-    return vendorRecordedSales(vendor.id);
+    return vendorRecordedSales(vendor.id, input);
   }),
   walletHistory: authedQuery.query(async ({ ctx }) => {
     requireRole(ctx.user, ["vendor"]);

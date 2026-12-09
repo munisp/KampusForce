@@ -6,6 +6,7 @@ import { money, shortDate, StateBadge } from "@/lib/format";
 import { productCategoryLabel } from "@contracts/productCategories";
 import { milestoneLabel } from "@contracts/milestones";
 import { CategoryPicker } from "./CategoryPicker";
+import { LoadMore } from "./LoadMore";
 import { fileToBase64, shrinkPhoto } from "@/lib/files";
 import { trpc } from "@/providers/trpc";
 import { useWorkspace } from "@/providers/workspace";
@@ -44,21 +45,21 @@ const SALE_STATE: Record<string, { label: string; cls: string }> = {
 export function VendorRecordedSales() {
   const { token } = useWorkspace();
   const utils = trpc.useUtils();
-  const list = trpc.vendor.recordedSales.useQuery({ token });
+  const list = trpc.vendor.recordedSales.useInfiniteQuery({ token, limit: 25 }, { getNextPageParam: (last) => last.nextCursor ?? undefined });
   const [open, setOpen] = useState<number | null>(null);
   const [reason, setReason] = useState("");
   const [notice, setNotice] = useState("");
-  const [showAll, setShowAll] = useState(false);
   const dispute = trpc.vendor.disputeVerifiedSale.useMutation({ onSuccess: () => { setOpen(null); setReason(""); setNotice("Disputed. The commission is on hold while KampusForce reviews it. If they agree, it goes back to your wallet."); utils.vendor.recordedSales.invalidate(); utils.vendor.overview.invalidate(); } });
   if (list.isLoading) return <Loading />;
   if (list.error) return <ErrorState message={list.error.message} retry={list.refetch} />;
-  const rows = list.data || [];
-  const waiting = rows.filter((row) => row.sale.state === "waiting").length;
-  return <Panel title="Sales reps recorded" action={<span className="result-count">{waiting ? `${waiting} being checked · ` : ""}{rows.length} in all</span>}>
+  const rows = (list.data?.pages || []).flatMap((page) => page.items);
+  const total = list.data?.pages[0]?.total ?? 0;
+  const waiting = list.data?.pages[0]?.waiting ?? 0;
+  return <Panel title="Sales reps recorded" action={<span className="result-count">{waiting ? `${waiting} being checked · ` : ""}{total} in all</span>}>
     <p className="panel-note">Campus reps record each sale with proof. It shows here straight away. KampusForce checks the proof; once it's approved, the commission comes out of your wallet and the rep is paid. If a sale didn't happen or was refunded, dispute it before its refund period ends.</p>
     {notice && <p className="success-message" role="status"><CheckCircle2 size={16} />{notice}</p>}
     {dispute.error && <p className="form-error" role="alert">{dispute.error.message}</p>}
-    {rows.length ? <div className="table-wrap"><table><thead><tr><th>Product</th><th>Status</th><th>Commission</th><th></th><th>Sale</th><th>Rep</th><th>Customer</th><th>Recorded</th></tr></thead><tbody>{rows.slice(0, showAll ? rows.length : PAGE).map((row) => {
+    {rows.length ? <div className="table-wrap"><table><thead><tr><th>Product</th><th>Status</th><th>Commission</th><th></th><th>Sale</th><th>Rep</th><th>Customer</th><th>Recorded</th></tr></thead><tbody>{rows.map((row) => {
       const { sale, productName, repCode, dealState, split, refundUntil, canDispute, milestoneStep, milestoneName, milestoneTotal } = row;
       return <tr key={sale.id}>
         <td><strong>{productName}</strong>{milestoneStep && <small className="table-sub">{milestoneLabel(milestoneStep, milestoneTotal || milestoneStep, milestoneName || "")}</small>}</td>
@@ -77,7 +78,7 @@ export function VendorRecordedSales() {
         <td className="mono">•••• {sale.customerPhoneLast4}</td>
         <td>{shortDate(sale.createdAt)}</td>
       </tr>;
-    })}</tbody></table>{rows.length > PAGE && <ShowAll shown={showAll} total={rows.length} onToggle={() => setShowAll(!showAll)} />}</div> : <EmptyState title="No sales recorded yet" detail="When a campus rep records a sale of one of your products, it shows here." />}
+    })}</tbody></table><LoadMore shown={rows.length} total={total} hasMore={Boolean(list.hasNextPage)} loading={list.isFetchingNextPage} onLoad={() => void list.fetchNextPage()} noun="sales" /></div> : <EmptyState title="No sales recorded yet" detail="When a campus rep records a sale of one of your products, it shows here." />}
   </Panel>;
 }
 
@@ -107,9 +108,11 @@ type CatalogRow = {
 
 /** The vendor's products: photos, details, price, stock, and whether reps can sell it. */
 export function VendorProducts({ catalog, onChanged }: { catalog: CatalogRow[]; onChanged: () => void }) {
+  const [shown, setShown] = useState(12);
   return <Panel title="Your products" action={<span className="result-count">{catalog.length} listed</span>}>
-    {catalog.length ? <div className="vendor-product-list">{catalog.map((row) => <VendorProductCard key={row.product.id} row={row} onChanged={onChanged} />)}</div>
+    {catalog.length ? <div className="vendor-product-list">{catalog.slice(0, shown).map((row) => <VendorProductCard key={row.product.id} row={row} onChanged={onChanged} />)}</div>
       : <EmptyState title="No products yet" detail="Add your first product below. Reps can sell it as soon as it's listed." />}
+    <LoadMore shown={Math.min(shown, catalog.length)} total={catalog.length} hasMore={shown < catalog.length} loading={false} onLoad={() => setShown(shown + 12)} noun="products" />
   </Panel>;
 }
 

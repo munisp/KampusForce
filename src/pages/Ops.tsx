@@ -155,10 +155,10 @@ function WaitingForYou({ openChecks, openSales }: { openChecks: () => void; open
   const identity = trpc.identity.overview.useQuery({ token });
   // Bank account names are confirmed by Operations; Finance doesn't get that queue.
   const banks = trpc.ops.bankAccountReviews.useQuery({ token }, { enabled: ["ops", "admin"].includes(user.role) });
-  const sales = trpc.ops.salesToVerify.useQuery({ token });
+  const sales = trpc.ops.salesToVerify.useQuery({ token, limit: 1 });
   const { enrolments, toActivate } = useNewRepCounts();
   const idChecks = (identity.data?.cases || []).filter((c) => ["manual_review", "submitted", "processing"].includes(c.state)).length;
-  const recorded = sales.data?.length || 0;
+  const recorded = sales.data?.total || 0;
   const items = [
     { count: recorded, label: recorded === 1 ? "sale a rep recorded to verify" : "sales reps recorded to verify", onClick: openSales },
     { count: idChecks, label: idChecks === 1 ? "ID or business check to review" : "ID and business checks to review", to: "/identity" },

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, like, lt, or, sql, type SQL } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
 import { auditLogs, commissionRules, deals, escrowTopups, escrowWallets, identityDocuments, ledgerEntries, products, recordedSales, reps, users, vendorEvents, vendors } from "@db/schema";
 import { getDb } from "../queries/connection";
@@ -304,17 +304,65 @@ async function withSplit<T extends { sale: typeof recordedSales.$inferSelect; ve
   });
 }
 
-export async function repRecordedSales(repId: number) {
-  return withSplit(await recordedSalesQuery().where(eq(recordedSales.repId, repId)).orderBy(desc(recordedSales.createdAt)).limit(100));
+/** A page of a list: up to `limit` rows after `cursor` (the last row id the client has). */
+export type PageInput = { limit?: number; cursor?: number | null };
+export const DEFAULT_PAGE = 50;
+export const MAX_PAGE = 100;
+export const pageLimit = (limit?: number) => Math.min(Math.max(Math.trunc(limit ?? DEFAULT_PAGE), 1), MAX_PAGE);
+
+/**
+ * Pages through recorded sales by id ("newest" for history, "oldest" for a queue, so nothing waits forever), with the
+ * true total so the header can say "143 waiting" even when 50 are shown.
+ */
+async function pagedRecordedSales(where: SQL | undefined, order: "newest" | "oldest", page: PageInput) {
+  const limit = pageLimit(page.limit);
+  const after = page.cursor ? (order === "newest" ? lt(recordedSales.id, page.cursor) : gt(recordedSales.id, page.cursor)) : undefined;
+  const rows = await recordedSalesQuery().where(and(where, after)).orderBy(order === "newest" ? desc(recordedSales.id) : asc(recordedSales.id)).limit(limit + 1);
+  const items = rows.slice(0, limit);
+  const [{ total }] = await getDb().select({ total: count() }).from(recordedSales).where(where);
+  return { rows: items, total: Number(total), nextCursor: rows.length > limit ? items[items.length - 1].sale.id : null };
 }
 
-export async function salesToVerify() {
-  const rows = await withSplit(await recordedSalesQuery().where(eq(recordedSales.state, "waiting")).orderBy(desc(recordedSales.createdAt)).limit(100));
+export async function repRecordedSales(repId: number, page: PageInput & { onlyWaiting?: boolean } = {}) {
+  const { rows, ...rest } = await pagedRecordedSales(and(eq(recordedSales.repId, repId), page.onlyWaiting ? eq(recordedSales.state, "waiting") : undefined), "newest", page);
+  return { items: await withSplit(rows), ...rest };
+}
+
+/**
+ * The rep's customers on products paid in steps: each customer's latest state per step, from every record the rep has
+ * (not just the latest page), so a customer with step 2 due never drops off.
+ */
+export async function repMilestoneCustomers(repId: number) {
+  const result = await getDb().execute(sql`
+    select distinct on (rs.product_id, rs.customer_phone_hash, cr.milestone_step)
+      rs.product_id, p.name as product_name, rs.customer_phone_hash, rs.customer_phone_last4, cr.milestone_step as step, rs.state, rs.created_at
+    from recorded_sales rs
+      join commission_rules cr on cr.id = rs.commission_rule_id and cr.milestone_step is not null
+      join products p on p.id = rs.product_id
+    where rs.rep_id = ${repId}
+    order by rs.product_id, rs.customer_phone_hash, cr.milestone_step, rs.id desc`);
+  const rows = (Array.isArray(result) ? result : (result as { rows?: unknown[] }).rows || []) as Array<{ product_id: number; product_name: string; customer_phone_hash: string; customer_phone_last4: string; step: number; state: string; created_at: string | Date }>;
+  const groups = new Map<string, { key: string; productId: number; productName: string; last4: string; latest: string; steps: Record<number, string> }>();
+  for (const row of rows) {
+    const key = `${row.product_id}:${row.customer_phone_hash}`;
+    const group = groups.get(key) || { key, productId: Number(row.product_id), productName: row.product_name, last4: row.customer_phone_last4, latest: new Date(row.created_at).toISOString(), steps: {} };
+    group.steps[Number(row.step)] = row.state;
+    if (new Date(row.created_at).toISOString() > group.latest) group.latest = new Date(row.created_at).toISOString();
+    groups.set(key, group);
+  }
+  // The client keeps only the hash-free key; the phone hash never leaves the server.
+  return [...groups.values()].map((group) => ({ ...group, key: createHash("sha256").update(group.key).digest("hex").slice(0, 16) }))
+    .sort((a, b) => b.latest.localeCompare(a.latest));
+}
+
+export async function salesToVerify(page: PageInput = {}) {
+  const paged = await pagedRecordedSales(eq(recordedSales.state, "waiting"), "oldest", page);
+  const rows = await withSplit(paged.rows);
   // Each vendor's wallet, so Operations sees before approving whether the commission can be paid.
   const vendorIds = [...new Set(rows.map((row) => row.sale.vendorId))];
   const wallets = vendorIds.length ? await getDb().select().from(escrowWallets).where(inArray(escrowWallets.vendorId, vendorIds)) : [];
   const stock = await stockFor(rows.map((row) => row.sale.productId));
-  return rows.map((row) => ({ ...row, vendorWalletKobo: wallets.find((wallet) => wallet.vendorId === row.sale.vendorId)?.balanceKobo ?? 0, stockQuantity: stock.get(row.sale.productId) ?? null }));
+  return { items: rows.map((row) => ({ ...row, vendorWalletKobo: wallets.find((wallet) => wallet.vendorId === row.sale.vendorId)?.balanceKobo ?? 0, stockQuantity: stock.get(row.sale.productId) ?? null })), total: paged.total, nextCursor: paged.nextCursor };
 }
 
 async function stockFor(productIds: number[]) {
@@ -324,15 +372,17 @@ async function stockFor(productIds: number[]) {
 }
 
 /** Every sale reps recorded for this vendor, from the moment it's recorded, with what it cost the vendor once approved. */
-export async function vendorRecordedSales(vendorId: number) {
-  const rows = await withSplit(await recordedSalesQuery().where(eq(recordedSales.vendorId, vendorId)).orderBy(desc(recordedSales.createdAt)).limit(200));
+export async function vendorRecordedSales(vendorId: number, page: PageInput = {}) {
+  const paged = await pagedRecordedSales(eq(recordedSales.vendorId, vendorId), "newest", page);
+  const rows = await withSplit(paged.rows);
+  const [{ waiting }] = await getDb().select({ waiting: count() }).from(recordedSales).where(and(eq(recordedSales.vendorId, vendorId), eq(recordedSales.state, "waiting")));
   const now = Date.now();
-  return rows.map((row) => ({
+  return { total: paged.total, nextCursor: paged.nextCursor, waiting: Number(waiting), items: rows.map((row) => ({
     ...row,
     // Only a sale Operations approved can be disputed by the vendor (one the vendor reported, they refund through their system), within its refund period.
     canDispute: row.sale.state === "verified" && row.sale.verifiedBy === "operations" && Boolean(row.dealState && ["pending", "confirmed", "payable", "paid"].includes(row.dealState))
       && (!row.refundUntil || row.refundUntil.getTime() > now),
-  }));
+  })) };
 }
 
 /** Sales Operations verified for this vendor without the vendor reporting them, so the vendor can check and dispute. */

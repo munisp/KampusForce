@@ -33,7 +33,7 @@ import { configurePayoutDestination, lookUpBankAccount, payoutDestinationStatus 
 import { listBanks } from "./services/bankAccounts";
 import { repOnboarding } from "./services/onboarding";
 import { pickUpHeldSales } from "./services/events";
-import { recordSale, repRecordedSales } from "./services/recordedSales";
+import { recordSale, repMilestoneCustomers, repRecordedSales } from "./services/recordedSales";
 import { activeMilestones, primaryRuleOnly } from "./services/milestones";
 import { customersStarted } from "./services/productTargets";
 
@@ -206,10 +206,16 @@ export const repRouter = createRouter({
     requireRole(ctx.user, ["rep"]);
     return missingProductTraining(ctx.user.id);
   }),
-  recordedSales: authedQuery.query(async ({ ctx }) => {
+  recordedSales: authedQuery.input(z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.number().int().positive().nullish() }).extend({ onlyWaiting: z.boolean().optional() })).query(async ({ ctx, input }) => {
     requireRole(ctx.user, ["rep"]);
     const rep = await currentRep(ctx.user.id);
-    return repRecordedSales(rep.id);
+    return repRecordedSales(rep.id, input);
+  }),
+  // The rep's customers on products paid in steps, from all their records.
+  milestoneCustomers: authedQuery.query(async ({ ctx }) => {
+    requireRole(ctx.user, ["rep"]);
+    const rep = await currentRep(ctx.user.id);
+    return repMilestoneCustomers(rep.id);
   }),
   assistedStart: authedQuery.input(z.object({ productId: z.number().int().positive(), customerPhone: z.string() })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["rep"]);

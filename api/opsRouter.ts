@@ -334,9 +334,9 @@ export const opsRouter = createRouter({
     return releaseProductHold({ actorUserId: ctx.user.id, ...input });
   }),
   // New reps waiting to be activated, with what each still needs, so Operations can activate from ID checks.
-  salesToVerify: authedQuery.query(async ({ ctx }) => {
+  salesToVerify: authedQuery.input(z.object({ limit: z.number().int().min(1).max(100).optional(), cursor: z.number().int().positive().nullish() })).query(async ({ ctx, input }) => {
     requireRole(ctx.user, ["ops", "admin", "finance"]);
-    return salesToVerify();
+    return salesToVerify(input);
   }),
   verifySale: authedQuery.input(z.object({ id: z.number().int().positive(), approve: z.boolean(), reason: z.string().trim().min(5).max(500), amountKobo: z.number().int().positive().max(10_000_000_000).optional() })).mutation(async ({ ctx, input }) => {
     requireRole(ctx.user, ["ops", "admin"]);
