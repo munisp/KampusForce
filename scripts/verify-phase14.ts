@@ -63,7 +63,8 @@ async function main() {
   assert.ok(approved.identityCase.validUntil);
   const [verifiedApplicant] = await db.select().from(users).where(eq(users.id, applicant.id)).limit(1);
   assert.equal(verifiedApplicant.kycState, "verified");
-  assert.equal(verifiedApplicant.bankNameMatch, true);
+  // An ID approval no longer confirms the bank account: bankNameMatch is set only by the bank check.
+  assert.equal(verifiedApplicant.bankNameMatch, false);
   assert.equal((await payoutIdentityPreflight(applicant.id)).eligible, true);
   assert.ok(await currentIdentityApproval({ subjectType: "user", subjectId: applicant.id, caseTypes: ["representative_kyc"] }));
   await assert.rejects(() => requestIdentityReverification(opened.identityCase.id, applicant.id), /not due/);
@@ -127,7 +128,7 @@ async function main() {
   assert.equal((await payoutIdentityPreflight(multiCaseApplicant.id)).eligible, true, "A separate current representative approval must survive Campus Lead expiry");
   const [multiCaseUser] = await db.select().from(users).where(eq(users.id, multiCaseApplicant.id)).limit(1);
   assert.equal(multiCaseUser.kycState, "verified");
-  assert.equal(multiCaseUser.bankNameMatch, true);
+  assert.equal(multiCaseUser.bankNameMatch, false);
   await db.update(identityCases).set({ validUntil: new Date(Date.now() - 1000) }).where(eq(identityCases.id, representativeApproval.identityCase.id));
   await expireIdentityApprovals();
   assert.equal((await payoutIdentityPreflight(multiCaseApplicant.id)).eligible, false);
