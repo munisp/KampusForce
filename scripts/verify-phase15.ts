@@ -185,7 +185,7 @@ async function main() {
     academicTerm: "sandbox-current-term",
     verificationMethod: "institution_provider",
     requestedValidUntil: future(120),
-  }), /awaiting independent review/);
+  }), /already waiting for review/);
   await assert.rejects(() => reviewEnrollmentAttestation({
     caseId: submitted.id,
     actorUserId: activationRep.user.id,
