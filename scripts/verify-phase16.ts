@@ -63,12 +63,15 @@ const eventPayload = (eventId: string, phone: string, token?: string): VendorEve
   amount_kobo: 500_000,
   meta: { source: "phase16-control-fixture", ...(token ? { kf_token: token } : {}) },
 });
+// People are identified by verified email since 5129be8; invitations are sent and accepted by email.
+const uniqueEmail = (label: string) => `phase16-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${suffix.slice(0, 8)}-${phoneCounter++}@example.invalid`;
 const tokenFromUrl = (url: string) => new URL(url).pathname.split("/p/")[1];
 
 async function makeRecruit(input: { promotionId: number; leadActor: SalesActor; campusId: number; opsUserId: number; label: string }) {
   const phone = uniquePhone();
-  const invited = await createPromotionRecruitmentInvite({ actor: input.leadActor, promotionId: input.promotionId, name: `Phase 16 ${input.label} ${suffix.slice(0, 5)}`, phone, note: "Synthetic consented candidate; no identity documents in this record.", consentConfirmed: true });
-  const [user] = await db.insert(users).values({ phoneE164: phone, name: `Phase 16 ${input.label} ${suffix.slice(0, 5)}`, role: "rep", kycState: "verified", bankNameMatch: true, bankName: "Sandbox Bank", bankCode: "999", bankAccountLast4: String(1000 + phoneCounter).slice(-4), bankAccountName: `Phase 16 ${input.label}` }).returning();
+  const email = uniqueEmail(input.label);
+  const invited = await createPromotionRecruitmentInvite({ actor: input.leadActor, promotionId: input.promotionId, name: `Phase 16 ${input.label} ${suffix.slice(0, 5)}`, email, note: "Synthetic consented candidate; no identity documents in this record.", consentConfirmed: true });
+  const [user] = await db.insert(users).values({ phoneE164: phone, email, name: `Phase 16 ${input.label} ${suffix.slice(0, 5)}`, role: "rep", kycState: "verified", bankNameMatch: true, bankName: "Sandbox Bank", bankCode: "999", bankAccountLast4: String(1000 + phoneCounter).slice(-4), bankAccountName: `Phase 16 ${input.label}` }).returning();
   const token = new URL(`http://sandbox${invited.acceptancePath}`).searchParams.get("token")!;
   const accepted = await acceptRecruitment(user.id, token, true);
   await completeSyntheticIdentityWorkflow({ caseType: "representative_kyc", subjectType: "user", subjectId: user.id, requestUserId: user.id, reviewerUserId: input.opsUserId, campusId: input.campusId, triggerEvent: "phase16.recruitment_activation" });
@@ -154,14 +157,14 @@ async function main() {
   const firstRecruit = await makeRecruit({ promotionId: main.promotionId, leadActor, campusId: lead.campusId, opsUserId: ops.id, label: "recruit-one" });
   await activateRecruitment(firstRecruit.invited.recruitmentId, ops.id);
   const secondRecruit = await makeRecruit({ promotionId: main.promotionId, leadActor, campusId: lead.campusId, opsUserId: ops.id, label: "recruit-two" });
-  const openThird = await createPromotionRecruitmentInvite({ actor: leadActor, promotionId: main.promotionId, name: `Existing onboarding ${suffix.slice(0, 5)}`, phone: uniquePhone(), consentConfirmed: true });
+  const openThird = await createPromotionRecruitmentInvite({ actor: leadActor, promotionId: main.promotionId, name: `Existing onboarding ${suffix.slice(0, 5)}`, email: uniqueEmail("extra"), consentConfirmed: true });
   await activateRecruitment(secondRecruit.invited.recruitmentId, ops.id);
   await processPromotionOrchestration();
   [mainRow] = await db.select().from(vendorPromotions).where(eq(vendorPromotions.id, main.promotionId)).limit(1);
   assert.ok(mainRow.targetMetAt);
   const [pausedChild] = await db.select().from(campaigns).where(eq(campaigns.id, child.id)).limit(1);
   assert.equal(pausedChild.state, "paused");
-  await assert.rejects(() => createPromotionRecruitmentInvite({ actor: leadActor, promotionId: main.promotionId, name: "Blocked extra recruit", phone: uniquePhone(), consentConfirmed: true }), /not accepting new invitations|target/);
+  await assert.rejects(() => createPromotionRecruitmentInvite({ actor: leadActor, promotionId: main.promotionId, name: "Blocked extra recruit", email: uniqueEmail("blocked-extra"), consentConfirmed: true }), /not accepting new invitations|target/);
   const [preservedOnboarding] = await db.select().from(campusRecruitments).where(eq(campusRecruitments.id, openThird.recruitmentId)).limit(1);
   assert.equal(preservedOnboarding.status, "invited");
   const recruitmentFinancialAfter = await db.select({ id: deals.id }).from(deals);
@@ -318,7 +321,7 @@ async function main() {
 
   await changePromotionState({ actor: reviewer, promotionId: third.promotionId, action: "resume" });
   await db.update(vendors).set({ status: "paused" }).where(eq(vendors.id, vendor.id));
-  await assert.rejects(() => createPromotionRecruitmentInvite({ actor: leadActor, promotionId: third.promotionId, name: "Blocked inactive vendor recruit", phone: uniquePhone(), consentConfirmed: true }), /vendor and product must both be active/);
+  await assert.rejects(() => createPromotionRecruitmentInvite({ actor: leadActor, promotionId: third.promotionId, name: "Blocked inactive vendor recruit", email: uniqueEmail("blocked-inactive"), consentConfirmed: true }), /vendor and product must both be active/);
   await assert.rejects(() => createPromotionLink({ actor: leadActor, promotionId: third.promotionId, origin: "http://127.0.0.1:3000" }), /vendor and product must both be active/);
   await runPromotionScheduleSweep();
   const [commercialPaused] = await db.select().from(vendorPromotions).where(eq(vendorPromotions.id, third.promotionId)).limit(1);

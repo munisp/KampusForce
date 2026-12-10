@@ -171,7 +171,7 @@ async function main() {
   const accepted = await setRecommendationState({ actor: repActor, recommendationId: recommendation.recommendation.id, action: "accept", alias: "Targeted synthetic relationship" });
   assert.equal(accepted.financialDealCreated, false);
   const referral = await suggestStudent({ actor: recruitingActor, candidateName: `Synthetic Student ${suffix.slice(0, 6)}`, strengths: "Clear communication and reliable society organization", consentConfirmed: true });
-  const invited = await inviteSuggestedStudent({ actor: recruitingActor, referralId: referral.referralId, phone: uniquePhone() });
+  const invited = await inviteSuggestedStudent({ actor: recruitingActor, referralId: referral.referralId, email: `phase12-recruit-${suffix.slice(0, 8)}@example.invalid` });
   assert.ok(invited.acceptancePath.startsWith("/recruit/accept?token="));
   await scheduleRecruitmentFollowUp({ actor: recruitingActor, recruitmentId: invited.recruitmentId, nextFollowUpAt: new Date(Date.now() + 86_400_000), note: "Check whether the candidate needs the contractor terms explained" });
   const [recruitment] = await db.select().from(campusRecruitments).where(eq(campusRecruitments.id, invited.recruitmentId)).limit(1);
