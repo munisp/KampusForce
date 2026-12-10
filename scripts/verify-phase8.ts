@@ -209,14 +209,14 @@ async function main() {
   console.log(JSON.stringify({
     status: "passed",
     mode: "sandbox_records",
-    defaultCap: { accepted: accepted.length, blockedAt: 11, sameCaseAt: 12, duplicateDidNotIncrement: true },
-    concurrentCap: { cap: 1, outcomes: concurrent.map((result) => result.status), cases: concurrentCases.length },
+    repeatActivations: { accepted: 1, ignoredRepeats: 9, duplicateIgnored: true, automaticCases: 0 },
+    concurrentActivation: { outcomes: concurrent.map((result) => result.status), deals: 1, cases: 0 },
     payoutControls: { assemblyBlocked: true, dispatchBlocked: true, releaseScoped: true, upheldBlocks: true },
     conduct: { suspension: true, appeal: true, priorStatusRestored: true, concurrentDecisionRejected: true },
     financialPreservation: true,
     appendOnlyHistory: caseHistory.map((caseEvent) => caseEvent.action),
     overdueIncident: { source: incident.source, severity: incident.severity },
-    references: { capCase: eleventhCaseRef, postReleaseCapCase: secondCaseRef, appealedCase: manualB.caseRef, payableDealId: payableDeal.id },
+    references: { operationsHoldCase: reviewCase.caseRef, appealedCase: manualB.caseRef, payableDealId: payableDeal.id },
   }, null, 2));
   process.exit(0);
 }
