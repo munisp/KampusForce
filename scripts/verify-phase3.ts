@@ -67,7 +67,7 @@ async function main() {
   if (wallet.balanceKobo < 5_000_000) await db.update(escrowWallets).set({ balanceKobo: wallet.balanceKobo + 20_000_000 }).where(eq(escrowWallets.vendorId, vendor.id));
 
   const invitedPhone = uniquePhone();
-  const [{ id: recruitUserId }] = await db.insert(users).values({ phoneE164: invitedPhone, name: "Phase Three Recruit", role: "rep" }).returning({ id: users.id });
+  const [{ id: recruitUserId }] = await db.insert(users).values({ phoneE164: invitedPhone, name: "Phase Three Recruit", role: "rep", bankName: "Sandbox Bank", bankCode: "999", bankAccountLast4: "0303", bankAccountName: "Phase Three Recruit", bankNameMatch: true }).returning({ id: users.id });
   const [{ id: otherUserId }] = await db.insert(users).values({ phoneE164: uniquePhone(), name: "Wrong Phone User", role: "rep" }).returning({ id: users.id });
   const token = createInvitationToken();
   const [{ id: recruitmentId }] = await db.insert(campusRecruitments).values({ leadRepId: lead.id, campusId: lead.campusId, name: "Phase Three Recruit", phoneE164: invitedPhone, tokenHash: hashInvitationToken(token), expiresAt: new Date(Date.now() + 86_400_000) }).returning({ id: campusRecruitments.id });

@@ -184,7 +184,7 @@ async function main() {
 
   const payoutRun = await runPayoutBatch(opsUser.id);
   const leadPayoutResult = payoutRun.results.find((result) => result.repId === leadRep.id);
-  assert.equal(leadPayoutResult?.status, "queued");
+  assert.equal(leadPayoutResult?.status, "queued", JSON.stringify(leadPayoutResult));
   assert.ok((leadPayoutResult?.overrideKobo || 0) >= targetOverrideKobo);
   const [queuedNewOverride] = await db.select().from(campusLeadOverrides).where(eq(campusLeadOverrides.id, newOverride.id)).limit(1);
   assert.equal(queuedNewOverride.state, "accrued");

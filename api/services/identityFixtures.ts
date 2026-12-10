@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { TRPCError } from "@trpc/server";
-import { identityCases, type IdentityCase } from "@db/schema";
+import { identityCases, users, type IdentityCase } from "@db/schema";
 import { getDb } from "../queries/connection";
 import {
   ensureIdentityCase,
@@ -60,6 +60,12 @@ export async function completeSyntheticIdentityWorkflow(input: {
   vendorId?: number | null;
   triggerEvent?: string;
 }) {
+  // Opening an ID check clears "bank confirmed" (only the bank check sets it). A fixture whose bank account was
+  // set up as confirmed keeps it, as it would after a real bank check following the approval.
+  const [subjectUser] = input.subjectType === "user" ? await getDb().select({ bankNameMatch: users.bankNameMatch }).from(users).where(eq(users.id, input.subjectId)).limit(1) : [];
+  const keepBankConfirmed = async () => {
+    if (subjectUser?.bankNameMatch) await getDb().update(users).set({ bankNameMatch: true }).where(eq(users.id, input.subjectId));
+  };
   const opened = await ensureIdentityCase({
     caseType: input.caseType,
     subjectType: input.subjectType,
@@ -73,10 +79,16 @@ export async function completeSyntheticIdentityWorkflow(input: {
   let identityCase = opened.identityCase;
   if (identityApprovalValid(identityCase)) {
     if (["representative_kyc", "campus_lead_kyc"].includes(input.caseType)) await completeSyntheticEnrollment({ userId: input.subjectId, reviewerUserId: input.reviewerUserId });
+    await keepBankConfirmed();
     return { identityCase, synthetic: true, alreadyApproved: true };
   }
   for (const purpose of ["identity_verification", "biometric_liveness"] as const) {
     await recordIdentityConsent({ caseId: identityCase.id, actorUserId: input.requestUserId, purpose });
+  }
+  // A case the app opened earlier (e.g. on accepting an invitation) waits for manual review with uploaded documents;
+  // the fixture reviews it the synthetic way instead, before it is submitted.
+  if (identityCase.reviewMethod === "manual" && ["draft", "needs_more_info"].includes(identityCase.state)) {
+    [identityCase] = await getDb().update(identityCases).set({ reviewMethod: "synthetic", updatedAt: new Date() }).where(eq(identityCases.id, identityCase.id)).returning();
   }
   if (["draft", "needs_more_info"].includes(identityCase.state)) identityCase = await submitIdentityCase(identityCase.id, input.requestUserId);
   if (["submitted", "processing"].includes(identityCase.state)) await processSyntheticIdentityCase(identityCase.id, input.reviewerUserId);
@@ -87,5 +99,6 @@ export async function completeSyntheticIdentityWorkflow(input: {
     reason: "Test check approved. No real ID was verified.",
   });
   if (["representative_kyc", "campus_lead_kyc"].includes(input.caseType)) await completeSyntheticEnrollment({ userId: input.subjectId, reviewerUserId: input.reviewerUserId });
+  await keepBankConfirmed();
   return { identityCase: reviewed.identityCase, synthetic: true, alreadyApproved: false };
 }
