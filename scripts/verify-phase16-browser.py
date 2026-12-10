@@ -72,11 +72,15 @@ def open_promotions(page):
         }""", {"x": x, "y": y})
         assert hit, "The visible mobile Sales link must be the actual touch target"
         page.touchscreen.tap(x, y)
-    else:
+    elif page.locator('.sidebar a[href="/sales"]').is_visible():
         page.locator('.sidebar a[href="/sales"]').click()
-    page.locator(".sales-view-tabs").wait_for(timeout=30_000)
-    page.get_by_role("button", name="Vendor promotions", exact=True).click()
-    page.get_by_text("External demand. Internal readiness.", exact=False).wait_for(timeout=30_000)
+    else:
+        # The phone menu shows a role's first five items; Sales tools sits past them for reps.
+        page.goto(f"{BASE_URL}/sales", wait_until="networkidle")
+    tabs = page.locator(".sales-view-tabs")
+    tabs.wait_for(timeout=30_000)
+    tabs.get_by_role("button", name="Promotions", exact=True).click()
+    page.get_by_text("Commission only comes from sales the vendor confirms.", exact=False).wait_for(timeout=30_000)
     page.locator(".promotion-list").wait_for(timeout=30_000)
 
 
@@ -107,15 +111,16 @@ with sync_playwright() as playwright:
         monitor(vendor, "vendor-desktop")
         login(vendor, "Vendor partner")
         open_promotions(vendor)
+        vendor.get_by_role("button", name="New promotion", exact=True).click()
         vendor.get_by_label("Promotion name", exact=True).fill(promotion_name)
         vendor.get_by_label("Product", exact=False).select_option(index=1)
         vendor.get_by_label("Campus scope", exact=False).select_option(label="University of Lagos")
-        vendor.get_by_label("Customer promotion brief", exact=True).fill(
+        vendor.get_by_label("About this promotion", exact=True).fill(
             "Synthetic back-to-campus offer with clear eligibility, vendor-verified funded activation evidence, controlled recruitment and no income guarantee."
         )
         vendor.get_by_label("Budget cap (₦)", exact=False).fill("50000")
-        vendor.get_by_label("Activated-recruit target", exact=True).fill("2")
-        vendor.get_by_role("button", name="Create controlled draft", exact=True).click()
+        vendor.get_by_label("How many new reps you want", exact=True).fill("2")
+        vendor.get_by_role("button", name="Save draft", exact=True).click()
         vendor_panel = promotion_panel(vendor, promotion_name)
         vendor_panel.get_by_role("button", name="Submit for review", exact=True).click()
         vendor_panel.get_by_role("button", name="Submit for review", exact=True).wait_for(state="detached", timeout=30_000)
@@ -129,12 +134,12 @@ with sync_playwright() as playwright:
         login(ops, "Operations")
         open_promotions(ops)
         ops_panel = promotion_panel(ops, promotion_name)
-        ops_panel.get_by_role("button", name="Approve independently", exact=True).click()
+        ops_panel.get_by_role("button", name="Approve", exact=True).click()
         ops_panel.get_by_role("button", name="Start", exact=True).wait_for(timeout=30_000)
         ops_panel.get_by_role("button", name="Start", exact=True).click()
-        ops_panel.get_by_role("button", name="Pause acquisition & recruiting", exact=True).wait_for(timeout=30_000)
+        ops_panel.get_by_role("button", name="Pause", exact=True).wait_for(timeout=30_000)
         assert ops.locator(".promotion-rule-list article").count() == 8
-        ops.get_by_text("Durable orchestration receipts", exact=True).wait_for(timeout=30_000)
+        ops.get_by_text("Automatic updates", exact=True).wait_for(timeout=30_000)
         desktop_dimensions = dimensions(ops)
         screenshot(ops, "operations-approved-active-desktop.png")
         REPORT["operationsReview"] = {
@@ -151,21 +156,21 @@ with sync_playwright() as playwright:
         login(lead, "Campus lead")
         open_promotions(lead)
         lead_panel = promotion_panel(lead, promotion_name)
-        lead_panel.get_by_role("button", name="Create signed link & QR", exact=True).click()
+        lead_panel.get_by_role("button", name="Get my link and QR code", exact=True).click()
         lead_panel.locator(".promotion-link-result img").wait_for(timeout=30_000)
         signed_url = lead_panel.locator(".promotion-link-result input").input_value()
         assert "/p/" in signed_url
         assert "customer" not in signed_url.lower() and "phone" not in signed_url.lower()
         lead.get_by_label("Candidate name", exact=True).fill(candidate_name)
-        lead.get_by_label("Consented phone", exact=True).fill(f"+23497{STAMP[-8:]}")
-        lead.get_by_label("Recruitment context", exact=False).fill("Consented synthetic candidate; no identity documents or commission entitlement.")
-        lead.get_by_label("The candidate consented to this invitation", exact=True).check()
-        lead.get_by_role("button", name="Create promotion invitation", exact=True).click()
+        lead.get_by_label("Their email (they must agree)", exact=True).fill(f"phase16-candidate-{STAMP}@example.invalid")
+        lead.get_by_label("Notes", exact=False).fill("Consented synthetic candidate; no identity documents or commission entitlement.")
+        lead.get_by_label("They've agreed to be invited", exact=True).check()
+        lead.get_by_role("button", name="Create invitation", exact=True).click()
         lead.locator(".invite-link input").wait_for(timeout=30_000)
         acceptance_url = lead.locator(".invite-link input").input_value()
         assert "/recruit/accept?token=" in acceptance_url
         lead.locator(".promotion-recruit-queue").get_by_text(candidate_name, exact=True).wait_for(timeout=30_000)
-        lead.get_by_text("Recruitment creates no commission.", exact=False).wait_for(timeout=30_000)
+        lead.get_by_text("You don't earn commission just for inviting someone.", exact=False).wait_for(timeout=30_000)
         screenshot(lead, "campus-lead-link-recruitment-desktop.png")
         REPORT["campusLead"] = {
             "status": "passed",
@@ -179,12 +184,12 @@ with sync_playwright() as playwright:
         vendor_panel = promotion_panel(vendor, promotion_name)
         vendor_panel.get_by_role("button", name=f"Select {promotion_name}", exact=True).click()
         vendor.get_by_label("Customer reference", exact=True).fill(f"opaque-browser-customer-{STAMP}")
-        vendor.get_by_label("Opaque evidence reference", exact=True).fill("opaque-browser-consent-evidence")
-        vendor.get_by_role("button", name="Record hashed consent state", exact=True).click()
+        vendor.get_by_label("Reference", exact=True).fill("opaque-browser-consent-evidence")
+        vendor.get_by_role("button", name="Save their answer", exact=True).click()
         vendor.get_by_text("Consented audience: 1", exact=False).wait_for(timeout=30_000)
-        vendor.get_by_role("button", name="Simulate consented delivery", exact=True).click()
+        vendor.get_by_role("button", name="Preview who'd receive this", exact=True).click()
         vendor.locator(".success-note").get_by_text("No external request was made.", exact=False).wait_for(timeout=30_000)
-        vendor.get_by_text("Pending deals are not reported as confirmed.", exact=False).wait_for(timeout=30_000)
+        vendor.get_by_text("Reps and sales are counted separately.", exact=False).wait_for(timeout=30_000)
         screenshot(vendor, "vendor-consent-reporting-desktop.png")
         REPORT["vendorReporting"] = {
             "status": "passed",
@@ -198,15 +203,20 @@ with sync_playwright() as playwright:
         finance = finance_context.new_page()
         monitor(finance, "finance-desktop")
         login(finance, "Finance")
-        open_promotions(finance)
-        promotion_panel(finance, promotion_name)
-        finance.get_by_text("Verified reporting boundary", exact=True).wait_for(timeout=30_000)
-        for control in ["Create controlled draft", "Approve independently", "Start", "Pause acquisition & recruiting", "Create signed link & QR", "Record hashed consent state", "Simulate consented delivery"]:
-            assert finance.get_by_role("button", name=control, exact=True).count() == 0, control
+        finance.locator('.sidebar a[href="/sales"]').click()
+        finance_tabs = finance.locator(".sales-view-tabs")
+        finance_tabs.wait_for(timeout=30_000)
+        finance_tabs.get_by_role("button", name="Renewals", exact=True).wait_for(timeout=30_000)
+        # Finance has no Promotions tab, even when asked for it by URL.
+        assert finance_tabs.get_by_role("button", name="Promotions", exact=True).count() == 0
+        finance.goto(f"{BASE_URL}/sales?view=promotions", wait_until="networkidle")
+        finance.locator(".sales-view-tabs").wait_for(timeout=30_000)
+        assert finance.locator(".promotion-list").count() == 0
+        assert finance.get_by_role("button", name="Save draft", exact=True).count() == 0
         assert finance.get_by_label("Customer reference", exact=True).count() == 0
         finance_dimensions = dimensions(finance)
         screenshot(finance, "finance-read-only-desktop.png")
-        REPORT["finance"] = {"status": "passed", "readOnly": True, "dimensions": finance_dimensions}
+        REPORT["finance"] = {"status": "passed", "promotionsHidden": True, "dimensions": finance_dimensions}
         finance_context.close()
 
         mobile_context = browser.new_context(viewport={"width": 375, "height": 812}, is_mobile=True, has_touch=True)
@@ -215,7 +225,7 @@ with sync_playwright() as playwright:
         login(mobile, "Campus lead")
         open_promotions(mobile)
         promotion_panel(mobile, promotion_name)
-        mobile.get_by_text("Recruitment creates no commission.", exact=False).wait_for(timeout=30_000)
+        mobile.get_by_text("You don't earn commission just for inviting someone.", exact=False).wait_for(timeout=30_000)
         mobile_dimensions = dimensions(mobile)
         screenshot(mobile, "campus-lead-promotions-mobile-375.png")
         REPORT["mobile375"] = {"status": "passed", "dimensions": mobile_dimensions}

@@ -78,8 +78,9 @@ npm run db:seed
 npx tsx scripts/verify-phase17.ts
 npm run build
 npm start
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python3 scripts/verify-phase17-browser.py
 ```
+
+> The production-browser walkthrough for these screens was retired on 2026-12-10: the screens were removed in 1be19cc ("Simplify the platform"). The server code and the database journey above are kept and still run in CI.
 
 The database journey covers all thirty services, approval and consent boundaries, representative/staff isolation, non-destructive routing, storage deletion, and deep-equal snapshots of deals, attribution, ledger, escrow and payouts. The production-browser journey covers all thirty inspectors at desktop/mobile widths, three browser mutations, role-scoped navigation, Finance read-only behavior, runtime/HTTP/external-request monitoring and page-level overflow.
 
