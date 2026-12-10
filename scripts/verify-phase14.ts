@@ -142,7 +142,7 @@ async function main() {
   const browserReviewReady = await processSyntheticIdentityCase(browserReviewCase.identityCase.id, ops.id);
   assert.equal(browserReviewReady.state, "manual_review");
 
-  await assert.rejects(() => ensureIdentityCase({ caseType: "customer_handoff", subjectType: "customer_handoff", subjectId: 1, triggerEvent: "customer.vendor_handoff_requested" }), /vendor-regulated/);
+  await assert.rejects(() => ensureIdentityCase({ caseType: "customer_handoff", subjectType: "customer_handoff", subjectId: 1, triggerEvent: "customer.vendor_handoff_requested" }), /verify their identity with the vendor/);
   const workspace = await getIdentityWorkspace(ops);
   assert.ok(workspace.cases.length >= 4);
   assert.equal(workspace.boundaries.rawDataStored, false);
