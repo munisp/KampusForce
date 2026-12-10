@@ -106,6 +106,10 @@ jobs:
           KIMI_STORAGE_RESOURCE_ID: ${{ vars.KIMI_STORAGE_RESOURCE_ID }}
         run: npx tsx scripts/verify-phase19.ts
       - name: Start production server
+        env:
+          # Required whenever NODE_ENV=production (api/lib/env.ts); CI-only placeholders.
+          APP_ID: kampusforce-ci
+          APP_SECRET: ci-only-app-secret-not-for-production
         run: |
           KF_TALENT_PROCESSOR_MODE=fixture npm start > /tmp/kampusforce-ci-server.log 2>&1 &
           echo $! > /tmp/kampusforce-ci-server.pid
@@ -119,7 +123,7 @@ jobs:
             fi
             sleep 1
           done
-          curl --fail --silent http://127.0.0.1:3000/api/health/ready
+          curl --fail --silent http://127.0.0.1:3000/api/health/ready || { echo "Server not ready; server log:"; cat /tmp/kampusforce-ci-server.log; exit 1; }
           python3 scripts/verify-phase16-browser.py
           python3 scripts/verify-phase17-browser.py
           python3 scripts/verify-phase18-browser.py
