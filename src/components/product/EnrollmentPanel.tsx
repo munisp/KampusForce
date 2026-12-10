@@ -41,6 +41,17 @@ export function EnrollmentPanel() {
   if (overview.error) return <Panel title="Enrolment status"><ErrorState message={overview.error.message} retry={overview.refetch} /></Panel>;
   const data = overview.data!;
   if (data.scope !== "rep") return null;
+  const risksPanel = data.risks.length > 0 && <Panel title="Reviews of your sales" action={<Clock3 size={18} />}><div className="audit-list">{data.risks.map((item) => <div key={item.id}><AlertTriangle size={16} /><span className="mono">{shortDate(item.createdAt)}</span><strong>{item.kind.replaceAll("_", " ")}</strong><span>{item.severity} · deal #{item.dealId}</span><StateBadge state={item.state} /></div>)}</div><p className="panel-note">A review isn't an accusation. Your money only changes through the normal refund process.</p></Panel>;
+  // Reps under an "Other" campus aren't at a listed school, so there's nothing to prove.
+  if (!data.preflight.enrollmentRequired) return <>
+    <Panel title="Enrolment status">
+      <div className="identity-detail">
+        <p className="identity-next">You signed up without a listed school, so you don't need to show proof of enrolment.</p>
+        {data.duplicateReviewOpen && <p className="form-error">Your details match another account, so a person is reviewing it. We won't show you who matched.</p>}
+      </div>
+    </Panel>
+    {risksPanel}
+  </>;
   const current = data.preflight.enrollment;
   const pending = data.enrollments.some(({ attestation }) => attestation.state === "submitted");
   const showForm = !pending && (!current || renewing);
@@ -70,6 +81,6 @@ export function EnrollmentPanel() {
     <Panel title="Your enrolment history">
       {data.enrollments.length ? <div className="table-wrap"><table><thead><tr><th>School / term</th><th>Submitted</th><th>Valid until</th><th>State</th></tr></thead><tbody>{data.enrollments.map(({ attestation }) => <tr key={attestation.id}><td>{attestation.providerName}<small className="table-sub">{attestation.academicTerm}</small></td><td>{shortDate(attestation.submittedAt)}</td><td>{attestation.validUntil ? shortDate(attestation.validUntil) : "Pending review"}</td><td><StateBadge state={attestation.state} /></td></tr>)}</tbody></table></div> : <EmptyState title="Not submitted yet" detail="Upload your proof above." />}
     </Panel>
-    {data.risks.length > 0 && <Panel title="Reviews of your sales" action={<Clock3 size={18} />}><div className="audit-list">{data.risks.map((item) => <div key={item.id}><AlertTriangle size={16} /><span className="mono">{shortDate(item.createdAt)}</span><strong>{item.kind.replaceAll("_", " ")}</strong><span>{item.severity} · deal #{item.dealId}</span><StateBadge state={item.state} /></div>)}</div><p className="panel-note">A review isn't an accusation. Your money only changes through the normal refund process.</p></Panel>}
+    {risksPanel}
   </>;
 }

@@ -120,7 +120,7 @@ export async function activateRecruitment(recruitmentId: number, actorUserId: nu
     if (assignment) await tx.update(campusLeadAssignments).set({ leadRepId: invitation.leadRepId, campusId: invitation.campusId, assignedByUserId: actorUserId, assignedAt: activatedAt, revokedAt: null }).where(eq(campusLeadAssignments.id, assignment.id));
     else await tx.insert(campusLeadAssignments).values({ leadRepId: invitation.leadRepId, repId: rep.id, campusId: invitation.campusId, assignedByUserId: actorUserId, assignedAt: activatedAt });
     await tx.update(campusRecruitments).set({ status: "activated", activatedAt, activatedByUserId: actorUserId }).where(eq(campusRecruitments.id, invitation.id));
-    await tx.insert(auditLogs).values({ actorUserId, action: "recruitment.activated", entityType: "campus_recruitment", entityId: String(invitation.id), metadataJson: { repId: rep.id, campusId: invitation.campusId, identityCaseRef: identityApproval.caseRef, enrollmentCaseRef: enrollment.caseRef, duplicateIdentityReviewClear: true, rawIdentityDocumentsStored: false } });
+    await tx.insert(auditLogs).values({ actorUserId, action: "recruitment.activated", entityType: "campus_recruitment", entityId: String(invitation.id), metadataJson: { repId: rep.id, campusId: invitation.campusId, identityCaseRef: identityApproval.caseRef, enrollmentCaseRef: enrollment?.caseRef ?? null, duplicateIdentityReviewClear: true, rawIdentityDocumentsStored: false } });
     await signalPromotionRecruitmentProgress(invitation.campaignId, actorUserId, tx);
     return { repId: rep.id, userId: user.id, campusId: invitation.campusId, activatedAt, identityCaseRef: identityApproval.caseRef };
   });
@@ -146,7 +146,7 @@ export async function activateSelfRegisteredRep(repId: number, actorUserId: numb
     await tx.insert(auditLogs).values({ actorUserId, action: "rep.activated", entityType: "rep", entityId: String(rep.id), metadataJson: { selfRegistered: true, identityCaseRef: identityApproval.caseRef } });
     return { userId: user.id };
   });
-  await notifyUser({ userId: result.userId, type: "rep_activated", title: "Your rep workspace is active", body: "Your identity and enrollment are approved. You can now share offers." });
+  await notifyUser({ userId: result.userId, type: "rep_activated", title: "Your rep workspace is active", body: "Your checks are approved. You can now share offers." });
   return { repId, status: "active" as const };
 }
 

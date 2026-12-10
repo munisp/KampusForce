@@ -3,6 +3,12 @@ export const EARLY_REFUND_WINDOW_DAYS = 7;
 export const REPEATED_CUSTOMER_THRESHOLD = 3;
 export const MAX_BIOMETRIC_EVALUATION_DAYS = 365;
 
+// Reps who aren't at a listed school sign up under an "Other" campus (one per state, e.g. "Other - Lagos").
+// They don't need to show they're enrolled anywhere.
+export function campusNeedsEnrolment(campusName: string | null | undefined) {
+  return !/^\s*other\b/i.test(campusName || "");
+}
+
 export function enrollmentApprovalValid(input: { state: string; validUntil: Date | null }, now = new Date()) {
   return input.state === "verified" && !!input.validUntil && input.validUntil.getTime() > now.getTime();
 }

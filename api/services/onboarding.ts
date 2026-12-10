@@ -1,5 +1,6 @@
 import { and, count, desc, eq, inArray } from "drizzle-orm";
-import { attributionRecords, enrollmentAttestations, escrowWallets, identityCases, payoutDestinations, products, reps, users } from "@db/schema";
+import { attributionRecords, campuses, enrollmentAttestations, escrowWallets, identityCases, payoutDestinations, products, reps, users } from "@db/schema";
+import { campusNeedsEnrolment } from "./assurancePolicy";
 import { getDb } from "../queries/connection";
 import { vendorAccess } from "./vendorTeam";
 
@@ -68,8 +69,11 @@ export async function repOnboarding(userId: number): Promise<Onboarding> {
   const [destination] = await db.select({ nameCheck: payoutDestinations.nameCheck }).from(payoutDestinations).where(eq(payoutDestinations.userId, userId)).limit(1);
   const [{ value: customers }] = await db.select({ value: count() }).from(attributionRecords).where(eq(attributionRecords.repId, rep.id));
 
+  const [campus] = await db.select({ name: campuses.name }).from(campuses).where(eq(campuses.id, rep.campusId)).limit(1);
+  const enrolmentNeeded = campusNeedsEnrolment(campus?.name);
+
   const idApproved = user.kycState === "verified";
-  const enrolled = enrolment?.state === "verified" && (!enrolment.validUntil || enrolment.validUntil > new Date());
+  const enrolled = !enrolmentNeeded || (enrolment?.state === "verified" && (!enrolment.validUntil || enrolment.validUntil > new Date()));
   const active = rep.status === "active";
 
   const enrolmentStep: OnboardingStep = enrolled
@@ -82,7 +86,7 @@ export async function repOnboarding(userId: number): Promise<Onboarding> {
     ? { key: "activation", title: "Get activated by Operations", detail: "You're active and can earn.", state: "done" }
     : idApproved && enrolled
       ? { key: "activation", title: "Get activated by Operations", detail: rep.status === "pending" ? "Your checks are done. Operations activates you next, and you'll get a notification." : "Your account is on hold. Contact Support to find out why.", state: "waiting", href: rep.status === "pending" ? undefined : "/rep/support", action: rep.status === "pending" ? undefined : "Contact Support" }
-      : { key: "activation", title: "Get activated by Operations", detail: "Operations activates you once your ID and enrolment are approved.", state: "todo" };
+      : { key: "activation", title: "Get activated by Operations", detail: enrolmentNeeded ? "Operations activates you once your ID and enrolment are approved." : "Operations activates you once your ID is approved.", state: "todo" };
 
   const bankUsable = destination?.nameCheck === "matched" || destination?.nameCheck === "approved";
   const bankStep: OnboardingStep = bankUsable
@@ -96,7 +100,7 @@ export async function repOnboarding(userId: number): Promise<Onboarding> {
       start: "Upload a government ID and a selfie under Verification. Operations checks them by eye.",
       waiting: "Operations is checking your ID. You'll get a notification when they decide.",
     }),
-    enrolmentStep,
+    ...(enrolmentNeeded ? [enrolmentStep] : []),
     activationStep,
     bankStep,
     customers > 0

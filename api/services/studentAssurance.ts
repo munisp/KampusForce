@@ -8,7 +8,7 @@ import {
 import { getDb } from "../queries/connection";
 import { randomReference } from "./security";
 import { createAssuranceFraudCase } from "./fraud";
-import { enrollmentValidityWindowValid } from "./assurancePolicy";
+import { campusNeedsEnrolment, enrollmentValidityWindowValid } from "./assurancePolicy";
 import {
   assuranceReferenceHash,
   recordAssuranceEvent,
@@ -25,22 +25,30 @@ export async function currentEnrollmentAttestation(userId: number, executor: Ass
   return attestation || null;
 }
 
+// Whether this rep's campus asks for proof of enrolment ("Other" campuses don't).
+export async function enrollmentRequiredFor(userId: number, executor: AssuranceExecutor = db()) {
+  const [row] = await executor.select({ name: campuses.name }).from(reps).innerJoin(campuses, eq(campuses.id, reps.campusId)).where(eq(reps.userId, userId)).limit(1);
+  return campusNeedsEnrolment(row?.name);
+}
+
 export async function studentAssurancePreflight(userId: number, executor: AssuranceExecutor = db()) {
+  const enrollmentRequired = await enrollmentRequiredFor(userId, executor);
   const enrollment = await currentEnrollmentAttestation(userId, executor);
   const duplicates = await executor.select({ id: duplicateIdentityCases.id }).from(duplicateIdentityCases)
     .where(and(or(eq(duplicateIdentityCases.userId, userId), eq(duplicateIdentityCases.matchedUserId, userId)), inArray(duplicateIdentityCases.state, ["open", "confirmed"]))).limit(1);
   return {
-    eligible: !!enrollment && duplicates.length === 0,
+    eligible: (!enrollmentRequired || !!enrollment) && duplicates.length === 0,
     enrollment,
+    enrollmentRequired,
     duplicateReviewOpen: duplicates.length > 0,
-    reason: !enrollment ? "Current institution enrollment attestation is required" : duplicates.length ? "Duplicate-identity review must be cleared" : null,
+    reason: enrollmentRequired && !enrollment ? "Current institution enrollment attestation is required" : duplicates.length ? "Duplicate-identity review must be cleared" : null,
   };
 }
 
 export async function assertCurrentStudentAssurance(userId: number, executor: AssuranceExecutor = db()) {
   const result = await studentAssurancePreflight(userId, executor);
   if (!result.eligible) throw new Error(result.reason || "Enrolment check failed");
-  return result.enrollment!;
+  return result.enrollment;
 }
 
 export async function submitEnrollmentAttestation(input: {
