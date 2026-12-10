@@ -71,6 +71,10 @@ jobs:
       - run: npx tsx scripts/verify-phase15.ts
       - run: npx tsx scripts/verify-phase16.ts
       - run: npx tsx scripts/verify-production-gates.ts
+      # The runner's default pg_dump is newer than the postgres:16 service (it writes settings 16 rejects on
+      # restore); the backup tools look in /usr/lib/postgresql/16/bin first.
+      - name: Install PostgreSQL 16 client tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-16
       - name: Verify non-destructive backup and isolated restore
         run: |
           npm run db:backup -- /tmp/kampusforce-ci-recovery.dump
