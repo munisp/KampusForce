@@ -139,7 +139,7 @@ async function main() {
   // Campaign four-eyes review, in-app enrollment and pause.
   const [reviewerUser] = await db.insert(users).values({ phoneE164: uniquePhone(), name: `Phase 12 Reviewer ${suffix.slice(0, 5)}`, role: "ops" }).returning();
   const reviewer = await salesActorForUser(reviewerUser);
-  const campaign = await createCampaign({ actor: opsActor, name: `Phase 12 campaign ${suffix.slice(0, 8)}`, goal: "training", messageDraft: "Complete the internal sales module; this is not an accredited external certification.", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), audienceRules: { minQualityScore: 0, includeCampusLeads: true } });
+  const campaign = await createCampaign({ actor: opsActor, name: `Phase 12 campaign ${suffix.slice(0, 8)}`, goal: "training", messageDraft: "Complete the internal sales module; this is not an accredited external certification.", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), audienceRules: { minQualityScore: 0, includeCampusLeads: true }, trainingModuleIds: [module.id] });
   await submitCampaignReview({ actor: opsActor, campaignId: campaign.campaignId, expectedVersion: 1 });
   await assert.rejects(() => reviewCampaign({ actor: opsActor, campaignId: campaign.campaignId, decision: "approved", note: "Self review must fail" }), /Independent review/);
   await reviewCampaign({ actor: reviewer, campaignId: campaign.campaignId, decision: "approved", note: "Independent synthetic control review" });
