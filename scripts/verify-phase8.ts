@@ -4,14 +4,12 @@ import { randomInt } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { getDb } from "../api/queries/connection";
 import {
-  activationVelocityBuckets,
   auditLogs,
   campuses,
   commissionRules,
   deals,
   fraudCaseEvents,
   fraudCases,
-  fraudHolds,
   ledgerEntries,
   operationalIncidents,
   payoutAttempts,
@@ -81,37 +79,21 @@ async function main() {
   const { attribution } = await ensureAttribution({ repId: rep.id, productId: product.id, customerPhone, source: "link", actorUserId: user.id });
   assert.ok(attribution);
 
-  const accepted = [];
-  for (let index = 1; index <= 10; index += 1) {
-    accepted.push(await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-${index}`)));
+  // The automatic per-rep daily activation cap was removed (2be831f): fraud reviews and payout holds are opened by
+  // Operations. A one-time activation commission is earned once per customer, so repeats are ignored, not capped.
+  const first = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-1`));
+  assert.equal(first.status, "accepted", JSON.stringify(first));
+  for (let index = 2; index <= 10; index += 1) {
+    const repeat = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-${index}`));
+    assert.equal(repeat.status, "ignored", JSON.stringify(repeat));
+    assert.equal("reason" in repeat ? repeat.reason : null, "Commission already earned for this customer");
   }
-  assert.ok(accepted.every((result) => result.status === "accepted"));
-  const eleventh = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-11`));
-  assert.equal(eleventh.status, "quarantined");
-  assert.equal(eleventh.reason, "Daily activation cap exceeded; payout hold opened for Operations review");
-  const eleventhCaseRef = "fraud_case_ref" in eleventh ? eleventh.fraud_case_ref : null;
-  assert.ok(eleventhCaseRef);
-  const twelfth = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-12`));
-  assert.equal(twelfth.status, "quarantined");
-  assert.equal("fraud_case_ref" in twelfth ? twelfth.fraud_case_ref : null, eleventhCaseRef);
-  const duplicate = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-12`));
+  const duplicate = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-10`));
   assert.equal(duplicate.status, "duplicate");
-
-  const [velocityBucket] = await db.select().from(activationVelocityBuckets).where(eq(activationVelocityBuckets.repId, rep.id));
-  assert.equal(velocityBucket.attemptCount, 12);
-  assert.equal(velocityBucket.cap, 10);
-  const [capCase] = await db.select().from(fraudCases).where(eq(fraudCases.caseRef, eleventhCaseRef)).limit(1);
-  const [capHold] = await db.select().from(fraudHolds).where(eq(fraudHolds.caseId, capCase.id)).limit(1);
-  assert.equal(capCase.reason, "activation_velocity");
-  assert.equal(capCase.state, "open");
-  assert.equal(capHold.state, "active");
-  assert.equal(capCase.reviewDueAt.getTime() - capCase.createdAt.getTime(), 24 * 60 * 60 * 1000);
-  const fraudText = JSON.stringify(capCase);
-  assert.ok(!fraudText.includes(customerPhone));
-  assert.ok(!fraudText.includes(attribution.customerPhoneHash));
-  const capEvents = await db.select().from(vendorEvents).where(inArray(vendorEvents.dedupeKey, [`${vendor.id}:${suffix}-11`, `${vendor.id}:${suffix}-12`]));
-  assert.ok(capEvents.every((vendorEvent) => vendorEvent.status === "quarantined"));
-  assert.ok(capEvents.every((vendorEvent) => !JSON.stringify(vendorEvent.payloadJson).includes(customerPhone)));
+  assert.equal((await db.select().from(fraudCases).where(eq(fraudCases.repId, rep.id))).length, 0, "no fraud case is opened automatically");
+  const repeatEvents = await db.select().from(vendorEvents).where(inArray(vendorEvents.dedupeKey, [`${vendor.id}:${suffix}-2`, `${vendor.id}:${suffix}-10`]));
+  assert.ok(repeatEvents.length === 2 && repeatEvents.every((vendorEvent) => vendorEvent.status === "ignored"));
+  assert.ok(repeatEvents.every((vendorEvent) => !JSON.stringify(vendorEvent.payloadJson).includes(customerPhone)));
 
   const [payableDeal] = await db.insert(deals).values({
     attributionId: attribution.id,
@@ -128,33 +110,35 @@ async function main() {
     confirmAt: new Date(),
   }).returning();
   await db.insert(ledgerEntries).values({ dealId: payableDeal.id, account: "rep_payable", direction: "credit", amountKobo: 80_000, entryGroup: `phase8-${suffix}` });
+
+  // An Operations-opened case holds the rep's payouts until it is reviewed.
+  const reviewCase = await createOperationsFraudCase({ repId: rep.id, actorUserId: ops.id, note: "Operations evidence review opens a payout hold." });
+  const [openCase] = await db.select().from(fraudCases).where(eq(fraudCases.id, reviewCase.caseId)).limit(1);
+  assert.equal(openCase.state, "open");
+  assert.ok(!JSON.stringify(openCase).includes(customerPhone));
+  assert.ok(!JSON.stringify(openCase).includes(attribution.customerPhoneHash));
   const heldBatch = await runPayoutBatch(ops.id);
   assert.equal(heldBatch.results.find((result) => result.repId === rep.id)?.status, "held");
   assert.match(heldBatch.results.find((result) => result.repId === rep.id)?.reason || "", /Fraud case/);
   assert.equal((await db.select().from(payouts).where(eq(payouts.repId, rep.id))).length, 0);
 
-  const releasedCap = await reviewFraudCase({ caseId: capCase.id, actorUserId: ops.id, decision: "release", conductAction: "strike", note: "Velocity evidence reviewed; release this hold without changing financial records." });
-  assert.equal(releasedCap.state, "released");
-  assert.equal(releasedCap.financialReversalApplied, false);
-  const thirteenth = await ingestVendorEvent(vendor.webhookKey, event(product.vendorRef, customerPhone, `${suffix}-13`));
-  assert.equal(thirteenth.status, "quarantined");
-  const secondCaseRef = "fraud_case_ref" in thirteenth ? thirteenth.fraud_case_ref : null;
-  assert.ok(secondCaseRef && secondCaseRef !== eleventhCaseRef);
-  const [secondCapCase] = await db.select().from(fraudCases).where(eq(fraudCases.caseRef, secondCaseRef)).limit(1);
-  await reviewFraudCase({ caseId: secondCapCase.id, actorUserId: ops.id, decision: "release", conductAction: "strike", note: "Second post-release cap breach reviewed and released independently." });
+  const releasedCase = await reviewFraudCase({ caseId: reviewCase.caseId, actorUserId: ops.id, decision: "release", conductAction: "strike", note: "Evidence reviewed; release this hold without changing financial records." });
+  assert.equal(releasedCase.state, "released");
+  assert.equal(releasedCase.financialReversalApplied, false);
 
   const queuedBatch = await runPayoutBatch(ops.id);
   const queuedResult = queuedBatch.results.find((result) => result.repId === rep.id);
-  assert.equal(queuedResult?.status, "queued");
+  assert.equal(queuedResult?.status, "queued", JSON.stringify(queuedResult));
   assert.ok(queuedResult?.payoutId);
 
+  // Two simultaneous activation events for one customer: exactly one earns, no fraud case is opened.
   const concurrentPhone = phone();
   const [concurrentUser] = await db.insert(users).values({ phoneE164: phone(), name: "Phase Eight Concurrent Rep", role: "rep", kycState: "verified", bankNameMatch: true }).returning();
   const [concurrentRep] = await db.insert(reps).values({ userId: concurrentUser.id, campusId: campus.id, code: `P8C-${suffix.slice(0, 8)}`, status: "active" }).returning();
-  const [capOneProduct] = await db.insert(products).values({
+  const [concurrentProduct] = await db.insert(products).values({
     vendorId: vendor.id,
-    vendorRef: `phase8-cap-one-${suffix.slice(0, 8)}`,
-    name: "Phase Eight Cap One Product",
+    vendorRef: `phase8-once-${suffix.slice(0, 8)}`,
+    name: "Phase Eight Once Product",
     category: "fintech",
     description: "Sandbox concurrency fixture",
     priceKobo: 500_000,
@@ -162,17 +146,15 @@ async function main() {
     pitchScript: "Sandbox only",
     status: "active",
   }).returning();
-  await db.insert(commissionRules).values({ productId: capOneProduct.id, version: 1, basis: "flat", flatAmountKobo: 100_000, triggerEvent: "funded", confirmDays: 30, clawbackDays: 60, activationCapPerRepDay: 1 });
-  await ensureAttribution({ repId: concurrentRep.id, productId: capOneProduct.id, customerPhone: concurrentPhone, source: "link", actorUserId: concurrentUser.id });
+  await db.insert(commissionRules).values({ productId: concurrentProduct.id, version: 1, basis: "flat", flatAmountKobo: 100_000, triggerEvent: "funded", confirmDays: 30, clawbackDays: 60 });
+  const { attribution: concurrentAttribution } = await ensureAttribution({ repId: concurrentRep.id, productId: concurrentProduct.id, customerPhone: concurrentPhone, source: "link", actorUserId: concurrentUser.id });
   const concurrent = await Promise.all([
-    ingestVendorEvent(vendor.webhookKey, event(capOneProduct.vendorRef, concurrentPhone, `${suffix}-concurrent-a`)),
-    ingestVendorEvent(vendor.webhookKey, event(capOneProduct.vendorRef, concurrentPhone, `${suffix}-concurrent-b`)),
+    ingestVendorEvent(vendor.webhookKey, event(concurrentProduct.vendorRef, concurrentPhone, `${suffix}-concurrent-a`)),
+    ingestVendorEvent(vendor.webhookKey, event(concurrentProduct.vendorRef, concurrentPhone, `${suffix}-concurrent-b`)),
   ]);
-  assert.deepEqual(concurrent.map((result) => result.status).sort(), ["accepted", "quarantined"]);
-  const concurrentCases = await db.select().from(fraudCases).where(eq(fraudCases.repId, concurrentRep.id));
-  assert.equal(concurrentCases.length, 1);
-  const [concurrentBucket] = await db.select().from(activationVelocityBuckets).where(eq(activationVelocityBuckets.repId, concurrentRep.id));
-  assert.equal(concurrentBucket.attemptCount, 2);
+  assert.deepEqual(concurrent.map((result) => result.status).sort(), ["accepted", "ignored"], JSON.stringify(concurrent));
+  assert.equal((await db.select().from(deals).where(eq(deals.attributionId, concurrentAttribution.id))).length, 1);
+  assert.equal((await db.select().from(fraudCases).where(eq(fraudCases.repId, concurrentRep.id))).length, 0);
 
   const manualA = await createOperationsFraudCase({ repId: rep.id, actorUserId: ops.id, note: "Manual evidence review A creates an independent payout hold." });
   const manualB = await createOperationsFraudCase({ repId: rep.id, actorUserId: ops.id, note: "Manual evidence review B creates a second independent payout hold." });
