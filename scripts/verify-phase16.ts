@@ -194,12 +194,19 @@ async function main() {
   const duplicate = await ingestVendorEvent(vendor.webhookKey, eventPayload("first", firstCustomer, mainToken));
   assert.equal(duplicate.status, "duplicate");
   const firstTouchRepeat = await ingestVendorEvent(vendor.webhookKey, eventPayload("competing-token", firstCustomer, secondToken));
-  assert.equal(firstTouchRepeat.status, "accepted");
-  assert.equal(firstTouchRepeat.promotion_id, main.promotionId);
-  const [repeatDeal] = await db.select().from(deals).where(eq(deals.id, firstTouchRepeat.deal_id!)).limit(1);
+  // A one-time activation commission is earned once per customer: the repeat through a competing link is ignored
+  // and points at the original deal, whose first touch stays with the main promotion.
+  assert.equal(firstTouchRepeat.status, "ignored", JSON.stringify(firstTouchRepeat));
+  const repeatDealId = "deal_id" in firstTouchRepeat ? firstTouchRepeat.deal_id : undefined;
+  assert.equal(repeatDealId, firstAccepted.deal_id);
+  const [repeatDeal] = await db.select().from(deals).where(eq(deals.id, repeatDealId!)).limit(1);
   const [firstAttribution] = await db.select().from(attributionRecords).where(eq(attributionRecords.id, repeatDeal.attributionId)).limit(1);
   assert.equal(firstAttribution.repId, lead.id);
   assert.equal(firstAttribution.promotionId, main.promotionId);
+
+  // A second customer takes the next budget slot, leaving one for the race below.
+  const secondCustomerAccepted = await ingestVendorEvent(vendor.webhookKey, eventPayload("second", uniquePhone(), mainToken));
+  assert.equal(secondCustomerAccepted.status, "accepted", JSON.stringify(secondCustomerAccepted));
 
   // Two concurrent submissions race for the final single-commission budget slot; exactly one is accepted.
   const race = await Promise.all([
