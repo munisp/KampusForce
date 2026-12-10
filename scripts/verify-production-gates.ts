@@ -217,9 +217,9 @@ async function main() {
     assert.equal(providerInputs.length, 3);
 
     await assert.rejects(() => recordSandboxPayoutOutcome({ payoutId: ambiguous.id, outcome: "success", actorUserId: repUser.id }), /execution mode/);
-    await assert.rejects(() => recordVerifiedProviderPayoutOutcome({ payoutId: ambiguous.id, outcome: "success", provider: "paystack", providerRef: ambiguousAttempt.providerRef, providerEventId: reference("wrong_amount"), amountNetKobo: 1 }), /amount/);
+    await assert.rejects(() => recordVerifiedProviderPayoutOutcome({ payoutId: ambiguous.id, outcome: "success", provider: ambiguousAttempt.provider as "paystack" | "flutterwave", providerRef: ambiguousAttempt.providerRef, providerEventId: reference("wrong_amount"), amountNetKobo: 1 }), /amount/);
     assert.equal((await db.select().from(payouts).where(eq(payouts.id, ambiguous.id)))[0].state, "held");
-    const lateSuccess = await recordVerifiedProviderPayoutOutcome({ payoutId: ambiguous.id, outcome: "success", provider: "paystack", providerRef: ambiguousAttempt.providerRef, providerEventId: reference("late_success"), amountNetKobo: 90_000 });
+    const lateSuccess = await recordVerifiedProviderPayoutOutcome({ payoutId: ambiguous.id, outcome: "success", provider: ambiguousAttempt.provider as "paystack" | "flutterwave", providerRef: ambiguousAttempt.providerRef, providerEventId: reference("late_success"), amountNetKobo: 90_000 });
     assert.equal(lateSuccess.status, "paid");
     assert.equal((await db.select().from(deals).where(eq(deals.id, deal.id)))[0].state, "paid");
     assert.equal((await db.select().from(ledgerEntries).where(eq(ledgerEntries.payoutId, ambiguous.id))).length, 3);
