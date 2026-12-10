@@ -157,9 +157,9 @@ For the production-browser gate, start the built server with the explicit metada
 
 ```bash
 KF_TALENT_PROCESSOR_MODE=fixture npm start
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python3 scripts/verify-phase19-browser.py
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python3 scripts/verify-phase18-browser.py
 ```
+
+> The production-browser walkthrough for these screens was retired on 2026-12-10: the screens were removed in 1be19cc ("Simplify the platform"). The server code and the database journey above are kept and still run in CI.
 
 Latest local evidence:
 

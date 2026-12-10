@@ -139,7 +139,7 @@ async function main() {
   // Campaign four-eyes review, in-app enrollment and pause.
   const [reviewerUser] = await db.insert(users).values({ phoneE164: uniquePhone(), name: `Phase 12 Reviewer ${suffix.slice(0, 5)}`, role: "ops" }).returning();
   const reviewer = await salesActorForUser(reviewerUser);
-  const campaign = await createCampaign({ actor: opsActor, name: `Phase 12 campaign ${suffix.slice(0, 8)}`, goal: "training", messageDraft: "Complete the internal sales module; this is not an accredited external certification.", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), audienceRules: { minQualityScore: 0, includeCampusLeads: true } });
+  const campaign = await createCampaign({ actor: opsActor, name: `Phase 12 campaign ${suffix.slice(0, 8)}`, goal: "training", messageDraft: "Complete the internal sales module; this is not an accredited external certification.", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 86_400_000), audienceRules: { minQualityScore: 0, includeCampusLeads: true }, trainingModuleIds: [module.id] });
   await submitCampaignReview({ actor: opsActor, campaignId: campaign.campaignId, expectedVersion: 1 });
   await assert.rejects(() => reviewCampaign({ actor: opsActor, campaignId: campaign.campaignId, decision: "approved", note: "Self review must fail" }), /Independent review/);
   await reviewCampaign({ actor: reviewer, campaignId: campaign.campaignId, decision: "approved", note: "Independent synthetic control review" });
@@ -171,7 +171,7 @@ async function main() {
   const accepted = await setRecommendationState({ actor: repActor, recommendationId: recommendation.recommendation.id, action: "accept", alias: "Targeted synthetic relationship" });
   assert.equal(accepted.financialDealCreated, false);
   const referral = await suggestStudent({ actor: recruitingActor, candidateName: `Synthetic Student ${suffix.slice(0, 6)}`, strengths: "Clear communication and reliable society organization", consentConfirmed: true });
-  const invited = await inviteSuggestedStudent({ actor: recruitingActor, referralId: referral.referralId, phone: uniquePhone() });
+  const invited = await inviteSuggestedStudent({ actor: recruitingActor, referralId: referral.referralId, email: `phase12-recruit-${suffix.slice(0, 8)}@example.invalid` });
   assert.ok(invited.acceptancePath.startsWith("/recruit/accept?token="));
   await scheduleRecruitmentFollowUp({ actor: recruitingActor, recruitmentId: invited.recruitmentId, nextFollowUpAt: new Date(Date.now() + 86_400_000), note: "Check whether the candidate needs the contractor terms explained" });
   const [recruitment] = await db.select().from(campusRecruitments).where(eq(campusRecruitments.id, invited.recruitmentId)).limit(1);

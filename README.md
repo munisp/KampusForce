@@ -282,10 +282,7 @@ KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase13-browser.
 KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase14-browser.py # identity/mobile gate; run the Phase 14 database journey first
 KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase15-browser.py # assurance/mobile gate; production server required
 KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase16-browser.py # promotion role/mobile gate; production server required
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase17-browser.py # thirty inspectors, role/mobile and mutation gate; production server required
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase18-browser.py # eleven ATS inspectors, campaign/application mutations, role/mobile and Finance gate
 KF_TALENT_PROCESSOR_MODE=fixture npm start # separate terminal: explicit metadata-only document fixture
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python scripts/verify-phase19-browser.py # institutional, document, connector, recurrence, role/mobile gate
 npm run db:backup -- backups/sandbox.dump
 KF_RECOVERY_DRILL=sandbox npm run db:verify-restore -- backups/sandbox.dump
 ```

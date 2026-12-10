@@ -44,7 +44,7 @@ async function main() {
 
   const [applicant] = await db.insert(users).values({ phoneE164: phone(), name: `Phase Fourteen Rep ${suffix.slice(0, 6)}`, role: "rep" }).returning();
   await db.insert(reps).values({ userId: applicant.id, campusId: campus.id, code: `P14-${suffix.slice(0, 9)}`.toUpperCase(), status: "pending", contractorAgreementSignedAt: new Date() });
-  const caseInput = { caseType: "representative_kyc" as const, subjectType: "user" as const, subjectId: applicant.id, requestedByUserId: applicant.id, campusId: campus.id, triggerEvent: "recruitment.invitation_accepted" };
+  const caseInput = { caseType: "representative_kyc" as const, subjectType: "user" as const, subjectId: applicant.id, requestedByUserId: applicant.id, campusId: campus.id, triggerEvent: "recruitment.invitation_accepted", reviewMethod: "synthetic" as const };
   const concurrentOpens = await Promise.all([ensureIdentityCase(caseInput), ensureIdentityCase(caseInput)]);
   assert.equal(concurrentOpens[0].identityCase.id, concurrentOpens[1].identityCase.id);
   assert.equal(concurrentOpens.filter((result) => result.created).length, 1);
@@ -63,7 +63,8 @@ async function main() {
   assert.ok(approved.identityCase.validUntil);
   const [verifiedApplicant] = await db.select().from(users).where(eq(users.id, applicant.id)).limit(1);
   assert.equal(verifiedApplicant.kycState, "verified");
-  assert.equal(verifiedApplicant.bankNameMatch, true);
+  // An ID approval no longer confirms the bank account: bankNameMatch is set only by the bank check.
+  assert.equal(verifiedApplicant.bankNameMatch, false);
   assert.equal((await payoutIdentityPreflight(applicant.id)).eligible, true);
   assert.ok(await currentIdentityApproval({ subjectType: "user", subjectId: applicant.id, caseTypes: ["representative_kyc"] }));
   await assert.rejects(() => requestIdentityReverification(opened.identityCase.id, applicant.id), /not due/);
@@ -110,7 +111,7 @@ async function main() {
   assert.equal(pausedVendor.status, "paused");
 
   const [reviewerApplicant] = await db.insert(users).values({ phoneE164: phone(), name: `Phase Fourteen Reviewer ${suffix.slice(0, 6)}`, role: "ops" }).returning();
-  const operationsCase = await ensureIdentityCase({ caseType: "operations_kyc", subjectType: "user", subjectId: reviewerApplicant.id, requestedByUserId: reviewerApplicant.id, triggerEvent: "operations.access_requested" });
+  const operationsCase = await ensureIdentityCase({ caseType: "operations_kyc", subjectType: "user", subjectId: reviewerApplicant.id, requestedByUserId: reviewerApplicant.id, triggerEvent: "operations.access_requested", reviewMethod: "synthetic" });
   await recordIdentityConsent({ caseId: operationsCase.identityCase.id, actorUserId: reviewerApplicant.id, purpose: "identity_verification" });
   await recordIdentityConsent({ caseId: operationsCase.identityCase.id, actorUserId: reviewerApplicant.id, purpose: "biometric_liveness" });
   await submitIdentityCase(operationsCase.identityCase.id, reviewerApplicant.id);
@@ -127,21 +128,21 @@ async function main() {
   assert.equal((await payoutIdentityPreflight(multiCaseApplicant.id)).eligible, true, "A separate current representative approval must survive Campus Lead expiry");
   const [multiCaseUser] = await db.select().from(users).where(eq(users.id, multiCaseApplicant.id)).limit(1);
   assert.equal(multiCaseUser.kycState, "verified");
-  assert.equal(multiCaseUser.bankNameMatch, true);
+  assert.equal(multiCaseUser.bankNameMatch, false);
   await db.update(identityCases).set({ validUntil: new Date(Date.now() - 1000) }).where(eq(identityCases.id, representativeApproval.identityCase.id));
   await expireIdentityApprovals();
   assert.equal((await payoutIdentityPreflight(multiCaseApplicant.id)).eligible, false);
 
   const [browserApplicant] = await db.insert(users).values({ phoneE164: phone(), name: `Phase Fourteen Browser Review ${suffix.slice(0, 6)}`, role: "rep" }).returning();
   await db.insert(reps).values({ userId: browserApplicant.id, campusId: campus.id, code: `P14B-${suffix.slice(0, 8)}`.toUpperCase(), status: "pending", contractorAgreementSignedAt: new Date() });
-  const browserReviewCase = await ensureIdentityCase({ caseType: "representative_kyc", subjectType: "user", subjectId: browserApplicant.id, requestedByUserId: browserApplicant.id, campusId: campus.id, triggerEvent: "representative.onboarding_submitted" });
+  const browserReviewCase = await ensureIdentityCase({ caseType: "representative_kyc", subjectType: "user", subjectId: browserApplicant.id, requestedByUserId: browserApplicant.id, campusId: campus.id, triggerEvent: "representative.onboarding_submitted", reviewMethod: "synthetic" });
   await recordIdentityConsent({ caseId: browserReviewCase.identityCase.id, actorUserId: browserApplicant.id, purpose: "identity_verification" });
   await recordIdentityConsent({ caseId: browserReviewCase.identityCase.id, actorUserId: browserApplicant.id, purpose: "biometric_liveness" });
   await submitIdentityCase(browserReviewCase.identityCase.id, browserApplicant.id);
   const browserReviewReady = await processSyntheticIdentityCase(browserReviewCase.identityCase.id, ops.id);
   assert.equal(browserReviewReady.state, "manual_review");
 
-  await assert.rejects(() => ensureIdentityCase({ caseType: "customer_handoff", subjectType: "customer_handoff", subjectId: 1, triggerEvent: "customer.vendor_handoff_requested" }), /vendor-regulated/);
+  await assert.rejects(() => ensureIdentityCase({ caseType: "customer_handoff", subjectType: "customer_handoff", subjectId: 1, triggerEvent: "customer.vendor_handoff_requested" }), /verify their identity with the vendor/);
   const workspace = await getIdentityWorkspace(ops);
   assert.ok(workspace.cases.length >= 4);
   assert.equal(workspace.boundaries.rawDataStored, false);

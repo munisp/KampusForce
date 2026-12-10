@@ -90,6 +90,7 @@ async function approveIdentityWithoutEnrollment(userId: number, campusId: number
     requestedByUserId: userId,
     campusId,
     triggerEvent: "phase15.activation_assurance_acceptance",
+    reviewMethod: "synthetic",
   });
   await recordIdentityConsent({ caseId: opened.identityCase.id, actorUserId: userId, purpose: "identity_verification" });
   await recordIdentityConsent({ caseId: opened.identityCase.id, actorUserId: userId, purpose: "biometric_liveness" });
@@ -184,7 +185,7 @@ async function main() {
     academicTerm: "sandbox-current-term",
     verificationMethod: "institution_provider",
     requestedValidUntil: future(120),
-  }), /awaiting independent review/);
+  }), /already waiting for review/);
   await assert.rejects(() => reviewEnrollmentAttestation({
     caseId: submitted.id,
     actorUserId: activationRep.user.id,
@@ -460,6 +461,7 @@ async function main() {
     requestedByUserId: biometricRep.user.id,
     campusId: campus.id,
     triggerEvent: "phase15.biometric_coverage_acceptance",
+    reviewMethod: "synthetic",
   });
   await recordIdentityConsent({ caseId: biometricCase.identityCase.id, actorUserId: biometricRep.user.id, purpose: "identity_verification" });
   await recordIdentityConsent({ caseId: biometricCase.identityCase.id, actorUserId: biometricRep.user.id, purpose: "biometric_liveness" });

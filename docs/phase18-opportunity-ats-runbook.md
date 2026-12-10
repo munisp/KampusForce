@@ -114,8 +114,9 @@ npm run lint
 npm test
 npm run build
 npm start
-KF_BROWSER_BASE_URL=http://127.0.0.1:3000 python3 scripts/verify-phase18-browser.py
 ```
+
+> The production-browser walkthrough for these screens was retired on 2026-12-10: the screens were removed in 1be19cc ("Simplify the platform"). The server code and the database journey above are kept and still run in CI.
 
 The database acceptance covers all eight journeys, full recruitment, independent campaign/assessment/outcome review, interviewer conflicts, signed-token non-persistence and replay rejection, role isolation, Finance PII/document restrictions, immutable history, real storage upload/head/list/browser/delete checks, consent withdrawal, retention, 1,000-row idempotent import, 1,001-row export and deep-equal financial snapshots.
 
