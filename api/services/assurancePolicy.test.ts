@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assuranceSignalBlocks,
+  campusNeedsEnrolment,
   biometricEvaluationValid,
   enrollmentApprovalValid,
   enrollmentValidityWindowValid,
@@ -50,5 +51,14 @@ describe("student assurance policy", () => {
     expect(biometricEvaluationValid({ state: "rejected", validUntil: new Date(now.getTime() + 1) }, now)).toBe(false);
     expect(biometricEvaluationValid({ state: "expired", validUntil: new Date(now.getTime() + 1) }, now)).toBe(false);
     expect(biometricEvaluationValid({ state: "approved", validUntil: now }, now)).toBe(false);
+  });
+});
+
+describe("campusNeedsEnrolment", () => {
+  it("lets reps under an Other campus skip proof of enrolment", () => {
+    for (const name of ["Other", "other", "Other - Lagos", "Other – Abuja", " Other (Kano)"]) expect(campusNeedsEnrolment(name)).toBe(false);
+  });
+  it("still asks reps at a listed school", () => {
+    for (const name of ["University of Lagos", "Otherwise College", "Lagos State University", "", null, undefined]) expect(campusNeedsEnrolment(name)).toBe(true);
   });
 });

@@ -53,6 +53,7 @@ import {
   verifyDsarIdentity,
 } from "./services/privacy";
 import { isBreachTriageOverdue, isDsarOverdue } from "./services/privacyPolicy";
+import { campusNeedsEnrolment } from "./services/assurancePolicy";
 import { createOperationsFraudCase, listFraudDesk, reviewFraudCase } from "./services/fraud";
 import {
   approveLaunchGate,
@@ -358,7 +359,7 @@ export const opsRouter = createRouter({
     const now = Date.now();
     return rows.map((row) => {
       const latest = enrolments.find((e) => e.userId === row.userId);
-      const enrolment = !latest ? "missing" : latest.state === "verified" && (!latest.validUntil || latest.validUntil.getTime() > now) ? "verified" : latest.state === "submitted" ? "submitted" : "redo";
+      const enrolment = !campusNeedsEnrolment(row.campusName) ? "not_needed" : !latest ? "missing" : latest.state === "verified" && (!latest.validUntil || latest.validUntil.getTime() > now) ? "verified" : latest.state === "submitted" ? "submitted" : "redo";
       const idApproved = row.kycState === "verified";
       const waitingOn = [
         !idApproved && (row.kycState === "pending" ? "ID check waiting for review" : "ID check not sent"),

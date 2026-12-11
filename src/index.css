@@ -49,6 +49,9 @@ img { max-width: 100%; }
 h1, h2, h3, p { margin-top: 0; }
 h1, h2, h3 { letter-spacing: -.035em; line-height: 1.12; }
 input, select, textarea { width: 100%; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--navy); padding: 11px 12px; outline: none; transition: border-color .18s, box-shadow .18s; }
+/* iPhone Safari draws date boxes natively: wider than the column and centred. */
+input[type="date"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; min-height: 44px; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
 input:focus, select:focus, textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgb(14 124 123 / 12%); }
 textarea { min-height: 110px; resize: vertical; }
 label { display: grid; gap: 7px; color: var(--ink); font-size: 12px; font-weight: 700; }
@@ -572,7 +575,7 @@ tbody tr:hover { background: rgb(244 241 232 / 55%); }
   .mobile-nav { position: fixed; inset: auto 0 0; z-index: 50; height: 67px; display: flex; justify-content: space-around; border-top: 1px solid var(--line); background: var(--paper); padding: 7px 4px env(safe-area-inset-bottom); }
   .mobile-nav a { min-width: 52px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; color: var(--muted); font-size: 8px; }
   .mobile-nav a.active { color: var(--teal); }
-  .mobile-logout { position: fixed; right: 62px; top: 17px; z-index: 30; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--paper); color: var(--navy); }
+  .mobile-logout { position: absolute; right: 62px; top: 17px; z-index: 30; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); background: var(--paper); color: var(--navy); }
   .trust-strip { align-items: flex-start; flex-wrap: wrap; }
   .quality-score { width: 100%; margin-left: 28px; }
   .metrics-grid, .metrics-grid.three, .ops-metrics { grid-template-columns: repeat(2, 1fr); gap: 9px; }
