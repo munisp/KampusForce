@@ -5,6 +5,11 @@ import { TRPCError } from "@trpc/server";
 // never moves real money by accident.
 export const FLUTTERWAVE = "https://api.flutterwave.com/v3";
 
+/** API base: the real Flutterwave by default; dev points FLUTTERWAVE_BASE_URL at the NewWave Integration Hub simulation. */
+export function flutterwaveBaseUrl(env: NodeJS.ProcessEnv = process.env) {
+  return (env.FLUTTERWAVE_BASE_URL || FLUTTERWAVE).trim().replace(/\/+$/, "");
+}
+
 export function flutterwaveConfigured(env: NodeJS.ProcessEnv = process.env) {
   return Boolean((env.FLUTTERWAVE_SECRET_KEY || "").trim());
 }
@@ -28,7 +33,7 @@ export type FlutterwaveResult = { ok: boolean; status: number; message: string; 
 export async function flutterwave(path: string, init: RequestInit = {}, request: typeof fetch = fetch, timeoutMs = 20_000): Promise<FlutterwaveResult> {
   let res: Response;
   try {
-    res = await request(`${FLUTTERWAVE}${path}`, {
+    res = await request(`${flutterwaveBaseUrl()}${path}`, {
       ...init,
       headers: { Authorization: `Bearer ${flutterwaveSecretKey()}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(timeoutMs),
